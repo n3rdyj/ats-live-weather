@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.3</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.3.1</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -188,7 +188,7 @@
         </div>
         <div id="updNotes" style="margin-top:8px; white-space:pre-line; font-size:0.86rem; color:#e2e8f0;"></div>
       </div>
-      <a id="updLink" href="https://github.com/hkyinked/ats-live-weather/releases/latest" target="_blank" style="text-decoration:none;">
+      <a id="updLink" href="https://github.com/n3rdyj/ats-live-weather/releases/latest" target="_blank" style="text-decoration:none;">
         <button class="primary" style="padding:10px 16px;">Download Update on GitHub &rarr;</button>
       </a>
     </div>
@@ -547,7 +547,7 @@ async function refresh() {
       document.getElementById('updVersion').textContent = upd.latestVersion || '';
       document.getElementById('updCurrent').textContent = upd.currentVersion || st.version || '';
       document.getElementById('updNotes').textContent = upd.notes || '';
-      document.getElementById('updLink').href = upd.downloadUrl || 'https://github.com/hkyinked/ats-live-weather/releases/latest';
+      document.getElementById('updLink').href = upd.downloadUrl || 'https://github.com/n3rdyj/ats-live-weather/releases/latest';
     } else {
       uBanner.style.display = 'none';
     }

@@ -1,8 +1,8 @@
-# ATS Live Weather v2.3
+# ATS Live Weather v2.3.1
 
 Real-time GPS weather, seasonal daylight, and smart time-of-day companion app for **American Truck Simulator**.
 
-**No Python, no Command Prompt window, and no web browser required while driving.** Enable **Start Automatically with Windows** once and forget it—the HUD stays hidden while ATS is closed, pops up automatically whenever you launch the game, and notifies you automatically when a new release is posted to [GitHub Releases](https://github.com/hkyinked/ats-live-weather/releases/latest).
+**No Python, no Command Prompt window, and no web browser required while driving.** Enable **Start Automatically with Windows** once and forget it—the HUD stays hidden while ATS is closed, pops up automatically whenever you launch the game, and notifies you automatically when a new release is posted to [GitHub Releases](https://github.com/n3rdyj/ats-live-weather/releases/latest).
 
 ---
 
@@ -44,7 +44,7 @@ While sitting in ATS, the compact corner HUD is **click-through** and never stea
 - **Left-click** the tray icon to toggle the In-Game Menu.
 - **Right-click** the tray icon for quick toggles—including **Start Automatically with Windows** and **Auto-Hide HUD When ATS Closed**—plus **Open Full Setup & Web Dashboard** or **Quit ATS Live Weather**.
 - **Auto-Hide Dormant Mode (ON by default):** While ATS is closed, the HUD stays completely invisible (~0% CPU) and appears automatically the moment ATS connects.
-- **Built-in Update Checker:** Automatically checks [GitHub Releases](https://github.com/hkyinked/ats-live-weather/releases/latest) at startup (only shows a popup when ATS isn't running so it never interrupts driving) and adds a 1-click download button inside the In-Game Menu, System Tray, and Web Dashboard whenever a new version is published.
+- **Built-in Update Checker:** Automatically checks [GitHub Releases](https://github.com/n3rdyj/ats-live-weather/releases/latest) at startup (only shows a popup when ATS isn't running so it never interrupts driving) and adds a 1-click download button inside the In-Game Menu, System Tray, and Web Dashboard whenever a new version is published.
 - **Single-instance protection:** Double-clicking the `.exe` while it's already running won't launch a conflicting second copy.
 
 ---

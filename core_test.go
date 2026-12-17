@@ -124,6 +124,7 @@ func TestParseSCSTelemetryBytes(t *testing.T) {
 	buf := make([]byte, 4400)
 	buf[0] = 1
 	buf[4] = 0
+	binary.LittleEndian.PutUint64(buf[24:32], 123456789)
 	binary.LittleEndian.PutUint32(buf[52:56], 2)
 	binary.LittleEndian.PutUint32(buf[64:68], 905)
 	binary.LittleEndian.PutUint64(buf[2200:2208], math.Float64bits(-99671.4))
@@ -132,7 +133,7 @@ func TestParseSCSTelemetryBytes(t *testing.T) {
 	buf[4300] = 1 // special_b.onJob = true
 
 	f := ParseSCSTelemetryBytes(buf)
-	if !f.Connected || f.Paused || !f.OnJob || f.GameID != 2 || f.GameTimeMinutes != 905 {
+	if !f.Connected || f.Paused || !f.OnJob || f.GameID != 2 || f.GameTimeMinutes != 905 || f.RenderTime != 123456789 {
 		t.Fatalf("unexpected header/job parse: %+v", f)
 	}
 	if math.Abs(f.X-(-99671.4)) > 0.001 || math.Abs(f.Z-(-63054.2)) > 0.001 {

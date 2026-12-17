@@ -11,6 +11,7 @@ type TelemetryFrame struct {
 	Paused          bool    `json:"paused"`
 	OnJob           bool    `json:"onJob"`
 	GameID          uint32  `json:"gameId"` // 1 = ETS2, 2 = ATS
+	RenderTime      uint64  `json:"-"`      // Zone 1 offset 24: ticks every rendered frame
 	X               float64 `json:"x"`
 	Y               float64 `json:"y"`
 	Z               float64 `json:"z"`
@@ -27,6 +28,7 @@ func ParseSCSTelemetryBytes(buf []byte) TelemetryFrame {
 
 	sdkActive := buf[0] != 0
 	paused := buf[4] != 0
+	renderTime := binary.LittleEndian.Uint64(buf[24:32])
 	gameID := binary.LittleEndian.Uint32(buf[52:56])
 	gameTime := binary.LittleEndian.Uint32(buf[64:68])
 
@@ -44,6 +46,7 @@ func ParseSCSTelemetryBytes(buf []byte) TelemetryFrame {
 		Paused:          paused,
 		OnJob:           onJob,
 		GameID:          gameID,
+		RenderTime:      renderTime,
 		X:               coordX,
 		Y:               coordY,
 		Z:               coordZ,

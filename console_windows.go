@@ -268,6 +268,41 @@ func typeCommandHardware(cmd string) {
 	}
 }
 
+// waitForTimeJumpAndLiveFrames waits for ATS to finish processing g_set_time
+// (waiting for gameTimeMinutes to update and renderTime to advance across fresh frames)
+// so the closing ` key is never swallowed during a lighting/economy/autosave hitch.
+func waitForTimeJumpAndLiveFrames(preGameTime uint32, maxWait time.Duration) {
+	deadline := time.Now().Add(maxWait)
+	timeChanged := false
+	var lastRender uint64
+	renderTicks := 0
+
+	// Minimum initial settle so ATS has received Enter and started executing the script.
+	time.Sleep(350 * time.Millisecond)
+
+	for time.Now().Before(deadline) {
+		f := ReadLiveSCSTelemetry()
+		if !f.Connected {
+			return
+		}
+		if f.GameTimeMinutes != preGameTime {
+			timeChanged = true
+		}
+		if timeChanged {
+			if f.RenderTime != 0 && f.RenderTime != lastRender {
+				lastRender = f.RenderTime
+				renderTicks++
+				if renderTicks >= 3 {
+					// ATS has finished the time jump and rendered 3 live frames; give a tiny buffer.
+					time.Sleep(300 * time.Millisecond)
+					return
+				}
+			}
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+}
+
 // SendATSConsoleBatch executes cmds via `exec /home/ats_lw.cfg` using a strict mutex
 // and clean 1-tap open -> exec -> 1-tap close via KEYEVENTF_SCANCODE.
 // When heavyTextureDelay is true (for 8K/16K skybox mods like Weather_4.0_16k),
@@ -311,8 +346,6 @@ func SendATSConsoleBatch(summary string, cmds []string, autoFocus bool, heavyTex
 	tapHWKey(vkReturn, scanReturn)
 
 	// Wait for ATS to finish executing the script before sending the closing ` key.
-	// g_set_time jumps and 8K/16K skybox texture mods can briefly stall the engine while
-	// streaming VRAM textures and rebuilding lighting, so give extra settle time.
 	hasTime := false
 	hasSkyboxOrWeather := false
 	for _, c := range cmds {
@@ -325,19 +358,17 @@ func SendATSConsoleBatch(summary string, cmds []string, autoFocus bool, heavyTex
 		}
 	}
 
-	settleDelay := 450 * time.Millisecond
-	if heavyTextureDelay {
-		if hasTime {
-			settleDelay = 2400 * time.Millisecond
-		} else if hasSkyboxOrWeather {
+	if hasTime {
+		// Telemetry-synced wait: wait until gameTimeMinutes actually jumps AND renderTime
+		// ticks across fresh frames (up to 6s) instead of guessing a fixed sleep duration!
+		waitForTimeJumpAndLiveFrames(preFrame.GameTimeMinutes, 6*time.Second)
+	} else {
+		settleDelay := 450 * time.Millisecond
+		if heavyTextureDelay && hasSkyboxOrWeather {
 			settleDelay = 2000 * time.Millisecond
-		} else {
-			settleDelay = 900 * time.Millisecond
 		}
-	} else if hasTime {
-		settleDelay = 1100 * time.Millisecond
+		time.Sleep(settleDelay)
 	}
-	time.Sleep(settleDelay)
 
 	// Step 6: ONE clean KEYEVENTF_SCANCODE ` tap to CLOSE the console.
 	// Never send a second blind retry tap (which would re-open it!).
