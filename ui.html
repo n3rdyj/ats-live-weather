@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ATS Live Weather</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --border: #334155;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 24px;
+    max-width: 980px;
+    margin: 0 auto;
+    line-height: 1.5;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  h1 { font-size: 1.6rem; display: flex; align-items: center; gap: 10px; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.sim { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+  }
+  .grid .card { margin-bottom: 0; }
+  .card h2 {
+    font-size: 0.88rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin-bottom: 12px;
+  }
+  .weather-hero {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 14px;
+  }
+  .weather-icon { font-size: 3.2rem; line-height: 1; }
+  .weather-temp { font-size: 1.9rem; font-weight: 700; }
+  .weather-desc { color: var(--accent); font-weight: 600; font-size: 1rem; }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .stat {
+    background: rgba(15, 23, 42, 0.55);
+    padding: 10px 12px;
+    border-radius: 10px;
+  }
+  .stat-label { font-size: 0.75rem; color: var(--muted); }
+  .stat-value { font-size: 0.98rem; font-weight: 600; margin-top: 2px; }
+  .control-row, .setup-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(51, 65, 85, 0.6);
+  }
+  .control-row:last-child, .setup-item:last-child { border-bottom: none; }
+  .control-sub { font-size: 0.8rem; color: var(--muted); }
+  select, button, input[type="number"] {
+    font-family: inherit;
+    font-size: 0.88rem;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    padding: 7px 12px;
+    background: #0f172a;
+    color: var(--text);
+  }
+  button { cursor: pointer; }
+  input[type="number"] { width: 64px; text-align: center; padding: 5px 6px; }
+  button.primary {
+    background: var(--accent);
+    color: #082f49;
+    border-color: var(--accent);
+    font-weight: 700;
+  }
+  button.primary:hover { filter: brightness(1.08); }
+  button.secondary:hover { background: #26354d; }
+  button.toggle-on { background: var(--ok); color: #052e16; border-color: var(--ok); font-weight: 700; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .profile-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 10px;
+    margin-top: 10px;
+  }
+  .profile-tile {
+    background: rgba(15, 23, 42, 0.65);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .profile-tile.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .profile-head { font-weight: 700; font-size: 0.92rem; }
+  .profile-inputs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .badge-ok { color: var(--ok); font-weight: 700; }
+  .badge-warn { color: var(--warn); font-weight: 700; }
+  .log-box {
+    background: #090e1a;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 0.82rem;
+    max-height: 210px;
+    overflow-y: auto;
+    color: #cbd5e1;
+  }
+  .log-line { padding: 2px 0; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>🚛 ATS Live Weather <span style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.2</span></h1>
+    <div style="display:flex; align-items:center; gap:10px;">
+      <div class="pill">
+        <span id="connDot" class="dot"></span>
+        <span id="connText">Connecting...</span>
+      </div>
+      <button class="secondary" style="border-color:#7f1d1d;color:#fca5a5;" onclick="quitApp()">Quit App</button>
+    </div>
+  </header>
+
+  <div id="pendingBanner" class="card" style="display:none; border-color:var(--warn); background:rgba(245,158,11,0.12);">
+    <strong>⏳ Command queued for ATS:</strong> <span id="pendingText"></span>
+    <div class="control-sub">Click back into American Truck Simulator and it will apply automatically within 2 seconds.</div>
+  </div>
+
+  <div class="card" style="border-color:#0284c7; background:rgba(14,165,233,0.08); font-size:0.88rem;">
+    <strong>🖥️ In-Game HUD &amp; System Tray Active:</strong> You can close this browser tab anytime while driving!
+    Use <strong>Ctrl+Shift+M</strong> for the in-game menu, <strong>Ctrl+Shift+H</strong> to hide/show the HUD,
+    <strong>Ctrl+Shift+S</strong> to sync weather, or right-click the System Tray icon near your Windows clock.
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Live Real-World Weather</h2>
+      <div class="weather-hero">
+        <div id="wIcon" class="weather-icon">🌤️</div>
+        <div>
+          <div id="wTemp" class="weather-temp">--°F</div>
+          <div id="wDesc" class="weather-desc">Waiting for truck GPS...</div>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat">
+          <div class="stat-label">Active ATS Profile</div>
+          <div id="wAts" class="stat-value">--</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Wind / Clouds</div>
+          <div id="wWind" class="stat-value">--</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Precipitation</div>
+          <div id="wPrecip" class="stat-value">--</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Last Updated</div>
+          <div id="wUpdated" class="stat-value">--</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Driver Location &amp; Time</h2>
+      <div class="stats">
+        <div class="stat" style="grid-column: span 2;">
+          <div class="stat-label">Projected US GPS Position</div>
+          <div id="gpsText" class="stat-value">--</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Real-World Local Time</div>
+          <div id="realTime" class="stat-value">--</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Timezone</div>
+          <div id="tzName" class="stat-value">--</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">ATS In-Game Clock</div>
+          <div id="atsTime" class="stat-value">--</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Delivery / Sleep Status</div>
+          <div id="jobStatus" class="stat-value">--</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Controls</h2>
+    <div class="control-row">
+      <div>
+        <strong>Send Commands to ATS</strong>
+        <div class="control-sub">When ON, automatically updates weather (only when ATS is your active focused window).</div>
+      </div>
+      <button id="liveBtn" class="secondary" onclick="toggleSetting('liveKeys')">OFF (Dry-Run)</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Wheel-Safe Mode (Update Only When Stopped)</strong>
+        <div class="control-sub">Never pops the console while driving — waits until you stop at a red light, toll booth, weigh station, or truck stop.</div>
+      </div>
+      <button id="wheelSafeBtn" class="toggle-on" onclick="toggleSetting('wheelSafeStoppedOnly')">ON (Wheel-Safe)</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Demo Road Trip Mode</strong>
+        <div class="control-sub">Simulate driving Seattle &rarr; Portland &rarr; Sacramento &rarr; Vegas &rarr; Phoenix &rarr; Denver &rarr; Dallas.</div>
+      </div>
+      <button id="demoBtn" class="secondary" onclick="toggleSetting('demoMode')">OFF</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Fog / Overcast / Storm Skybox Control</strong>
+        <div class="control-sub">Uses <code>g_set_skybox</code> alongside <code>g_set_weather</code> for all 6 atmospheric profiles.</div>
+      </div>
+      <button id="skyboxBtn" class="toggle-on" onclick="toggleSetting('useSkyboxControl')">ON</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Auto-Lock Vanilla Random Rain Off</strong>
+        <div class="control-sub">Sends <code>g_bad_weather_factor 0</code> once per session so vanilla rain won't override live weather.</div>
+      </div>
+      <button id="lockRainBtn" class="toggle-on" onclick="toggleSetting('lockVanillaRain')">ON</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Auto Weather Transition Speed</strong>
+        <div class="control-sub"><strong>Gradual (i)</strong> blends clouds/rain naturally while driving; <strong>Instant (f)</strong> snaps immediately. <em>(Test Now buttons are always Instant.)</em></div>
+      </div>
+      <button id="instantBtn" class="secondary" onclick="toggleSetting('instantTransition')">Gradual (i)</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Start Automatically with Windows</strong>
+        <div class="control-sub">Waits silently in your System Tray (~0% CPU) so you never have to open this app manually before launching ATS.</div>
+      </div>
+      <button id="autoStartBtn" class="secondary" onclick="toggleAutoStart()">OFF</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Auto-Hide HUD When ATS Is Closed</strong>
+        <div class="control-sub">Keeps your desktop clean while ATS isn't running—HUD pops up automatically as soon as you launch ATS.</div>
+      </div>
+      <button id="autoHideBtn" class="toggle-on" onclick="toggleSetting('autoHideWhenClosed')">ON (Auto-Hide)</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>8K / 16K Texture Mod Delay</strong>
+        <div class="control-sub">Waits 2.0s–2.4s after Enter before closing the console so heavy skybox mods (like <code>Weather_4.0_16k</code>) finish loading without swallowing the close key.</div>
+      </div>
+      <button id="heavyTexBtn" class="toggle-on" onclick="toggleSetting('heavyTextureDelay')">ON (2s+ Settle)</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Real-World Time-of-Day Sync</strong>
+        <div class="control-sub"><strong>Between Jobs Only</strong> lets you sleep &amp; meet delivery deadlines normally, then auto-resyncs real-world time after you drop your load.</div>
+      </div>
+      <select id="timeSyncSelect" onchange="changeTimeSync(this.value)">
+        <option value="between_jobs">Between Jobs Only (Recommended)</option>
+        <option value="startup">Startup Only</option>
+        <option value="off">Off (Weather Only)</option>
+        <option value="continuous_forward">Safe Forward Sync</option>
+      </select>
+    </div>
+    <div class="btn-row">
+      <button class="primary" onclick="forceAction('/api/force-weather')">Sync Live Weather Now</button>
+      <button class="secondary" onclick="forceAction('/api/force-time')">Sync Time Once Now</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>6 Weather Profiles (Fog / Overcast / Heavy Storm)</h2>
+    <div class="control-sub">Click <strong>Test</strong> on any profile to preview it in ATS, or tweak skybox indices if you use a custom graphics mod (like Weather 3.x or Grimes).</div>
+    <div id="profileGrid" class="profile-grid"></div>
+    <div class="btn-row">
+      <button class="primary" onclick="saveProfiles()">Save Skybox Mappings</button>
+      <button class="secondary" onclick="resetProfiles()">Reset Defaults</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>1-Click ATS Setup Checklist</h2>
+    <div class="setup-item">
+      <div>
+        <strong>1. ATS Developer Console (config.cfg)</strong>
+        <div id="cfgDetail" class="control-sub">Checking...</div>
+      </div>
+      <button id="cfgBtn" class="primary" onclick="runSetup('/api/setup/enable-console')">Enable Automatically</button>
+    </div>
+    <div class="setup-item">
+      <div>
+        <strong>2. SCS Telemetry Plugin (scs-telemetry.dll)</strong>
+        <div id="dllDetail" class="control-sub">Checking...</div>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button id="dllInstallBtn" class="primary" style="display:none;" onclick="runSetup('/api/setup/install-plugin')">1-Click Install</button>
+        <button class="secondary" onclick="runSetup('/api/setup/open-plugins')">Open Plugins Folder</button>
+      </div>
+    </div>
+    <div class="setup-item">
+      <div>
+        <strong>3. Companion .scs Mod (Real-World Seasons &amp; Boosted Storms)</strong>
+        <div id="modDetail" class="control-sub">Checking...</div>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button id="modInstallBtn" class="primary" onclick="runSetup('/api/setup/install-scs-mod')">Install / Update .scs Mod</button>
+        <button class="secondary" onclick="runSetup('/api/setup/open-mods')">Open Mod Folder</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Activity Log</h2>
+    <div id="logBox" class="log-box">Starting...</div>
+  </div>
+
+<script>
+const PROFILE_META = [
+  { key: 'clear',    title: '☀️ Clear Sky',     wLabel: 'Dry (0)' },
+  { key: 'cloudy',   title: '⛅ Partly Cloudy', wLabel: 'Dry (0)' },
+  { key: 'overcast', title: '☁️ Overcast',      wLabel: 'Dry (0)' },
+  { key: 'fog',      title: '🌫️ Fog / Mist',    wLabel: 'Dry (0)' },
+  { key: 'rain',     title: '🌧️ Rain',          wLabel: 'Rain (1)' },
+  { key: 'storm',    title: '⛈️ Heavy Storm',   wLabel: 'Storm (1)' }
+];
+
+let currentState = null;
+let profilesRendered = false;
+
+async function postJSON(url, body) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  return res.json();
+}
+
+async function toggleSetting(key) {
+  if (!currentState) return;
+  const body = {};
+  body[key] = !currentState.settings[key];
+  await postJSON('/api/settings', body);
+  refresh();
+}
+
+async function toggleAutoStart() {
+  if (!currentState) return;
+  const resp = await postJSON('/api/setup/autostart', { enable: !currentState.autoStart });
+  if (resp.error) alert(resp.error);
+  refresh();
+}
+
+async function changeTimeSync(mode) {
+  await postJSON('/api/settings', { timeSyncMode: mode });
+  refresh();
+}
+
+async function forceAction(url) {
+  await postJSON(url, {});
+  refresh();
+}
+
+async function testProfile(cat) {
+  await postJSON('/api/test-profile', { category: cat });
+  refresh();
+}
+
+async function saveProfiles() {
+  const map = {};
+  for (const m of PROFILE_META) {
+    const wEl = document.getElementById('pw_' + m.key);
+    const sEl = document.getElementById('ps_' + m.key);
+    map[m.key] = {
+      weatherIndex: parseInt(wEl.value, 10) || 0,
+      skyboxIndex: parseInt(sEl.value, 10) || 0
+    };
+  }
+  await postJSON('/api/settings', { weatherProfiles: map });
+  refresh();
+}
+
+async function resetProfiles() {
+  await postJSON('/api/settings', { resetProfiles: true });
+  profilesRendered = false;
+  refresh();
+}
+
+async function runSetup(url) {
+  const resp = await postJSON(url, {});
+  if (resp.error) alert(resp.error);
+  refresh();
+}
+
+async function quitApp() {
+  if (!confirm('Close ATS Live Weather?')) return;
+  try { await postJSON('/api/quit', {}); } catch (e) {}
+  document.body.innerHTML = '<div style="text-align:center;margin-top:80px;font-family:sans-serif;color:#f8fafc;"><h2>ATS Live Weather has been closed.</h2><p style="color:#94a3b8;margin-top:10px;">You can close this browser tab now.</p></div>';
+}
+
+function fmtAtsClock(mins) {
+  if (!mins && mins !== 0) return '--';
+  const day = Math.floor(mins / 1440) + 1;
+  const rem = mins % 1440;
+  const hh = String(Math.floor(rem / 60)).padStart(2, '0');
+  const mm = String(rem % 60).padStart(2, '0');
+  return `Day ${day} ${hh}:${mm}`;
+}
+
+function renderProfiles(profiles, activeCat) {
+  const grid = document.getElementById('profileGrid');
+  if (!profilesRendered) {
+    grid.innerHTML = PROFILE_META.map(m => {
+      const rule = profiles[m.key] || { weatherIndex: 0, skyboxIndex: 0 };
+      return `
+        <div class="profile-tile" id="ptile_${m.key}">
+          <div class="profile-head">${m.title}</div>
+          <div class="profile-inputs">
+            <span>Weather</span>
+            <input id="pw_${m.key}" type="number" min="0" max="1" value="${rule.weatherIndex}">
+          </div>
+          <div class="profile-inputs">
+            <span>Skybox</span>
+            <input id="ps_${m.key}" type="number" min="0" max="20" value="${rule.skyboxIndex}">
+          </div>
+          <button class="secondary" onclick="testProfile('${m.key}')">Test Now</button>
+        </div>
+      `;
+    }).join('');
+    profilesRendered = true;
+  }
+  for (const m of PROFILE_META) {
+    const tile = document.getElementById('ptile_' + m.key);
+    if (tile) tile.classList.toggle('active', activeCat === m.key);
+  }
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/status');
+    const st = await res.json();
+    currentState = st;
+
+    const dot = document.getElementById('connDot');
+    const txt = document.getElementById('connText');
+    dot.className = 'dot';
+    if (st.settings.demoMode) {
+      dot.classList.add('sim');
+      txt.textContent = 'Demo Road Trip Active';
+    } else if (st.telemetry.connected) {
+      dot.classList.add('ok');
+      txt.textContent = st.telemetry.paused ? 'Connected to ATS (Paused)' : 'Connected to ATS (Live)';
+    } else {
+      txt.textContent = 'Waiting for ATS...';
+    }
+
+    let activeCat = '';
+    if (st.weather) {
+      const w = st.weather;
+      activeCat = w.category;
+      document.getElementById('wIcon').textContent = w.icon || '🌤️';
+      document.getElementById('wTemp').textContent = `${w.temperatureF.toFixed(1)}°F (${w.temperatureC.toFixed(1)}°C)`;
+      document.getElementById('wDesc').textContent = w.description;
+      document.getElementById('wAts').textContent = `${w.profileLabel} (W:${w.atsWeatherIndex} / Sky:${w.atsSkyboxIndex})`;
+      document.getElementById('wWind').textContent = `${w.windSpeedMph.toFixed(0)} mph / ${w.cloudCoverPct.toFixed(0)}% clouds`;
+      document.getElementById('wPrecip').textContent = `${w.precipitationMm.toFixed(1)} mm`;
+      document.getElementById('wUpdated').textContent = w.fetchedAt;
+      document.getElementById('realTime').textContent = w.localTimeStr;
+      document.getElementById('tzName').textContent = w.timezoneName;
+    }
+
+    if (st.telemetry.connected) {
+      const lbl = st.telemetry.label ? ` — ${st.telemetry.label}` : '';
+      document.getElementById('gpsText').textContent = `${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}${lbl}`;
+      document.getElementById('atsTime').textContent = fmtAtsClock(st.telemetry.gameTimeMinutes);
+      document.getElementById('jobStatus').textContent = st.telemetry.onJob
+        ? '📦 On Delivery (Time Locked)'
+        : '🅿️ Between Jobs (Time Sync Ready)';
+    }
+
+    const setBtn = (id, on, onText, offText) => {
+      const b = document.getElementById(id);
+      b.textContent = on ? onText : offText;
+      b.className = on ? 'toggle-on' : 'secondary';
+    };
+    setBtn('liveBtn', st.settings.liveKeys, 'ON (Controlling ATS)', 'OFF (Dry-Run)');
+    setBtn('wheelSafeBtn', st.settings.wheelSafeStoppedOnly, 'ON (Wheel-Safe)', 'OFF (Allow While Moving)');
+    setBtn('demoBtn', st.settings.demoMode, 'ON (Simulating)', 'OFF');
+    setBtn('skyboxBtn', st.settings.useSkyboxControl, 'ON', 'OFF');
+    setBtn('lockRainBtn', st.settings.lockVanillaRain, 'ON', 'OFF');
+    setBtn('instantBtn', st.settings.instantTransition, 'Instant (f)', 'Gradual (i)');
+    setBtn('autoStartBtn', !!st.autoStart, 'ON (Auto-Start)', 'OFF');
+    setBtn('autoHideBtn', st.settings.autoHideWhenClosed, 'ON (Auto-Hide)', 'OFF (Always Visible)');
+    setBtn('heavyTexBtn', st.settings.heavyTextureDelay, 'ON (2s+ Settle)', 'OFF (Fast)');
+    document.getElementById('timeSyncSelect').value = st.settings.timeSyncMode;
+
+    renderProfiles(st.settings.weatherProfiles || {}, activeCat);
+
+    const s = st.setup;
+    const cfgDetail = document.getElementById('cfgDetail');
+    const cfgBtn = document.getElementById('cfgBtn');
+    if (s.developerEnabled && s.consoleEnabled) {
+      cfgDetail.innerHTML = `<span class="badge-ok">Ready!</span> g_developer and g_console are enabled.`;
+      cfgBtn.style.display = 'none';
+    } else if (s.configFound) {
+      cfgDetail.innerHTML = `<span class="badge-warn">Needs Setup</span> — Click to enable console in config.cfg (backup saved automatically).`;
+      cfgBtn.style.display = 'inline-block';
+    } else {
+      cfgDetail.innerHTML = `<span class="badge-warn">Not Found</span> — Launch ATS once so it creates config.cfg.`;
+      cfgBtn.style.display = 'inline-block';
+    }
+
+    const dllDetail = document.getElementById('dllDetail');
+    const dllInstallBtn = document.getElementById('dllInstallBtn');
+    if (s.telemetryPluginOk) {
+      dllDetail.innerHTML = `<span class="badge-ok">Installed!</span> Found in ${s.pluginsDir}`;
+      dllInstallBtn.style.display = 'none';
+    } else if (s.bundledDllPresent && s.pluginsDirFound) {
+      dllDetail.innerHTML = `<span class="badge-warn">Ready to Install</span> — Found plugin beside app! Click 1-Click Install.`;
+      dllInstallBtn.style.display = 'inline-block';
+    } else {
+      dllDetail.innerHTML = `<span class="badge-warn">Not Installed</span> — Download from <a href="${s.telemetryPluginUrl}" target="_blank">scs-sdk-plugin releases</a> and put it in ATS's plugins folder (or beside this .exe).`;
+      dllInstallBtn.style.display = 'none';
+    }
+
+    const modDetail = document.getElementById('modDetail');
+    if (s.companionModOk) {
+      modDetail.innerHTML = `<span class="badge-ok">Installed!</span> Enable <em>ATS Live Weather Companion</em> in ATS Mod Manager. (Click button to refresh today's season date.)`;
+    } else {
+      modDetail.innerHTML = `<span class="badge-warn">Optional Upgrade</span> — Installs <code>ats_live_weather_companion.scs</code> into your ATS mod folder for real-world seasonal daylight &amp; boosted thunderstorms.`;
+    }
+
+    const logBox = document.getElementById('logBox');
+    logBox.innerHTML = (st.logs || []).map(l => `<div class="log-line">${l}</div>`).join('');
+
+    const pending = st.pendingCommands || [];
+    const pendingAuto = st.pendingAutoReason || '';
+    const pBanner = document.getElementById('pendingBanner');
+    if (pending.length > 0) {
+      pBanner.style.display = 'block';
+      document.getElementById('pendingText').textContent = pending.join(' ; ');
+    } else if (pendingAuto) {
+      pBanner.style.display = 'block';
+      document.getElementById('pendingText').textContent = pendingAuto;
+    } else {
+      pBanner.style.display = 'none';
+    }
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+refresh();
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>

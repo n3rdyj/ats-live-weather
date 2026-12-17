@@ -1,0 +1,810 @@
+package main
+
+import (
+	_ "embed"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"math"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed ui.html
+var embeddedUI string
+
+type AppSettings struct {
+	LiveKeys             bool                          `json:"liveKeys"`
+	DemoMode             bool                          `json:"demoMode"`
+	TimeSyncMode         string                        `json:"timeSyncMode"`
+	OfflineMode          bool                          `json:"offlineMode"`
+	UseSkyboxControl     bool                          `json:"useSkyboxControl"`
+	LockVanillaRain      bool                          `json:"lockVanillaRain"`
+	InstantTransition    bool                          `json:"instantTransition"`
+	WheelSafeStoppedOnly bool                          `json:"wheelSafeStoppedOnly"`
+	HeavyTextureDelay    bool                          `json:"heavyTextureDelay"`
+	AutoHideWhenClosed   bool                          `json:"autoHideWhenClosed"`
+	HUDCorner            string                        `json:"hudCorner"`
+	WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
+}
+
+type AppState struct {
+	mu                   sync.Mutex
+	settings             AppSettings
+	telemetry            TelemetryFrame
+	connectedAt          time.Time
+	unpausedAt           time.Time
+	lat                  float64
+	lon                  float64
+	prevCoordX           float64
+	prevCoordZ           float64
+	prevCoordAt          time.Time
+	hasPrevCoord         bool
+	truckSpeedMph        float64
+	truckMoving          bool
+	weather              *WeatherReport
+	lastFetchAt          time.Time
+	lastLat              float64
+	lastLon              float64
+	hasLastPos           bool
+	controller           *SyncController
+	demo                 *DemoSimulator
+	pendingManual        []string
+	pendingManualSummary string
+	pendingAutoReason    string
+	logs                 []string
+	settingsLoc          string
+	lastWarnAt           time.Time
+	lastAutoAttemptAt    time.Time
+}
+
+func newAppState(demoMode, offlineMode bool) *AppState {
+	loc := "settings.json"
+	if exe, err := os.Executable(); err == nil {
+		loc = filepath.Join(filepath.Dir(exe), "settings.json")
+	}
+
+	s := &AppState{
+		settings: AppSettings{
+			LiveKeys:             false,
+			DemoMode:             demoMode,
+			TimeSyncMode:         "between_jobs",
+			OfflineMode:          offlineMode,
+			UseSkyboxControl:     true,
+			LockVanillaRain:      true,
+			InstantTransition:    false,
+			WheelSafeStoppedOnly: true, // Safe default for steering wheel & pedal rigs
+			HeavyTextureDelay:    true, // Safe extra close settle delay for 8K/16K weather mods
+			AutoHideWhenClosed:   true, // Stay invisible in tray until ATS launches
+			HUDCorner:            "top-left",
+			WeatherProfiles:      DefaultWeatherProfiles(),
+		},
+		controller:  NewSyncController(),
+		demo:        NewDemoSimulator(),
+		settingsLoc: loc,
+	}
+	s.loadSettings()
+	if demoMode {
+		s.settings.DemoMode = true
+	}
+	if offlineMode {
+		s.settings.OfflineMode = true
+	}
+	s.addLog("ATS Live Weather v2.2 started (System Tray + Auto-Hide In-Game HUD).")
+	return s
+}
+
+func (s *AppState) loadSettings() {
+	data, err := os.ReadFile(s.settingsLoc)
+	if err != nil {
+		return
+	}
+	// Preserve WheelSafeStoppedOnly default=true when upgrading from v1.3 settings.json
+	var raw map[string]json.RawMessage
+	_ = json.Unmarshal(data, &raw)
+
+	_ = json.Unmarshal(data, &s.settings)
+	if _, hasWheel := raw["wheelSafeStoppedOnly"]; !hasWheel {
+		s.settings.WheelSafeStoppedOnly = true
+	}
+	if _, hasHeavy := raw["heavyTextureDelay"]; !hasHeavy {
+		s.settings.HeavyTextureDelay = true
+	}
+	if _, hasAutoHide := raw["autoHideWhenClosed"]; !hasAutoHide {
+		s.settings.AutoHideWhenClosed = true
+	}
+	if s.settings.TimeSyncMode == "" {
+		s.settings.TimeSyncMode = "between_jobs"
+	}
+	if s.settings.HUDCorner == "" {
+		s.settings.HUDCorner = "top-left"
+	}
+	defaults := DefaultWeatherProfiles()
+	if s.settings.WeatherProfiles == nil {
+		s.settings.WeatherProfiles = defaults
+	} else {
+		for k, v := range defaults {
+			if _, ok := s.settings.WeatherProfiles[k]; !ok {
+				s.settings.WeatherProfiles[k] = v
+			}
+		}
+	}
+}
+
+func (s *AppState) saveSettings() {
+	data, err := json.MarshalIndent(s.settings, "", "  ")
+	if err == nil {
+		_ = os.WriteFile(s.settingsLoc, data, 0644)
+	}
+}
+
+func (s *AppState) addLog(msg string) {
+	line := fmt.Sprintf("[%s] %s", time.Now().Format("15:04:05"), msg)
+	s.logs = append([]string{line}, s.logs...)
+	if len(s.logs) > 50 {
+		s.logs = s.logs[:50]
+	}
+}
+
+func (s *AppState) dispatchBatch(summary string, cmds []string, autoFocus bool) bool {
+	if len(cmds) == 0 {
+		return false
+	}
+	joined := strings.Join(cmds, " ; ")
+	if !s.settings.LiveKeys {
+		s.addLog("[Dry-Run] Would exec: " + joined)
+		return true
+	}
+
+	heavyDelay := s.settings.HeavyTextureDelay
+	s.mu.Unlock()
+	err := SendATSConsoleBatch(summary, cmds, autoFocus, heavyDelay)
+	s.mu.Lock()
+
+	if err != nil {
+		if autoFocus || time.Since(s.lastWarnAt) >= 15*time.Second {
+			s.addLog(fmt.Sprintf("Deferred (%s): %s", err.Error(), joined))
+			s.lastWarnAt = time.Now()
+		}
+		return false
+	}
+	s.addLog("Applied via exec /home/ats_lw.cfg: " + joined)
+	return true
+}
+
+func (s *AppState) cloneProfilesLocked() map[string]WeatherProfileRule {
+	out := make(map[string]WeatherProfileRule, len(s.settings.WeatherProfiles))
+	for k, v := range s.settings.WeatherProfiles {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *AppState) updateMotionLocked(frame TelemetryFrame, demoMode bool, now time.Time) {
+	if demoMode || !frame.Connected || frame.Paused {
+		s.truckSpeedMph = 0
+		s.truckMoving = false
+		s.hasPrevCoord = false
+		return
+	}
+	if s.hasPrevCoord {
+		dt := now.Sub(s.prevCoordAt).Seconds()
+		if dt >= 0.4 {
+			distMeters := math.Hypot(frame.X-s.prevCoordX, frame.Z-s.prevCoordZ)
+			mps := distMeters / dt
+			// Ignore huge teleports (fast travel / garage jump > 200 m/s)
+			if mps < 200.0 {
+				s.truckSpeedMph = mps * 2.23694
+				s.truckMoving = s.truckSpeedMph >= 1.2
+			}
+			s.prevCoordX = frame.X
+			s.prevCoordZ = frame.Z
+			s.prevCoordAt = now
+		}
+	} else {
+		s.prevCoordX = frame.X
+		s.prevCoordZ = frame.Z
+		s.prevCoordAt = now
+		s.hasPrevCoord = true
+		s.truckSpeedMph = 0
+		s.truckMoving = false
+	}
+}
+
+func (s *AppState) tick() {
+	s.mu.Lock()
+	demoMode := s.settings.DemoMode
+	offlineMode := s.settings.OfflineMode
+	timeMode := s.settings.TimeSyncMode
+	useSkybox := s.settings.UseSkyboxControl
+	lockRain := s.settings.LockVanillaRain
+	instantTrans := s.settings.InstantTransition
+	wheelSafe := s.settings.WheelSafeStoppedOnly
+	profiles := s.cloneProfilesLocked()
+	s.mu.Unlock()
+
+	var frame TelemetryFrame
+	if demoMode {
+		frame = s.demo.Next()
+	} else {
+		frame = ReadLiveSCSTelemetry()
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now()
+	s.updateMotionLocked(frame, demoMode, now)
+
+	// Flush manually queued Test/Sync commands once ATS is focused and unpaused.
+	if len(s.pendingManual) > 0 && (!s.settings.LiveKeys || (IsATSFocused() && !frame.Paused)) {
+		queued := append([]string(nil), s.pendingManual...)
+		summary := s.pendingManualSummary
+		if s.dispatchBatch(summary, queued, false) {
+			s.pendingManual = nil
+			s.pendingManualSummary = ""
+		}
+	}
+
+	wasConnected := s.telemetry.Connected
+	wasPaused := s.telemetry.Paused
+	wasOnJob := s.telemetry.OnJob
+	s.telemetry = frame
+
+	if !frame.Connected {
+		if wasConnected {
+			s.addLog("Disconnected from ATS.")
+			s.controller.ResetSession()
+			s.pendingAutoReason = ""
+			s.unpausedAt = time.Time{}
+		}
+		return
+	}
+	if !wasConnected {
+		s.connectedAt = now
+		if !frame.Paused {
+			s.unpausedAt = now
+		} else {
+			s.unpausedAt = time.Time{}
+		}
+		if demoMode {
+			s.addLog("Started simulated US road trip.")
+		} else {
+			s.addLog("Connected to American Truck Simulator!")
+		}
+	} else if !wasOnJob && frame.OnJob {
+		s.addLog("Delivery started — locking real-world time sync so sleep & deadlines stay intact.")
+	} else if wasOnJob && !frame.OnJob && timeMode == "between_jobs" {
+		s.addLog("Delivery finished! Ready to resync ATS clock to real-world local time.")
+	}
+	if frame.Paused {
+		s.unpausedAt = time.Time{}
+		return
+	}
+	if wasPaused || s.unpausedAt.IsZero() {
+		// Just entered the live cab from the Main Menu, loading screen, Map, or Pause menu!
+		s.unpausedAt = now
+	}
+
+	lat, lon := ATSToLatLon(frame.X, frame.Z)
+	s.lat, s.lon = lat, lon
+
+	moved := !s.hasLastPos || HaversineKm(s.lastLat, s.lastLon, lat, lon) >= 30.0
+	expired := now.Sub(s.lastFetchAt) >= 5*time.Minute
+
+	if moved || expired || s.weather == nil {
+		s.mu.Unlock()
+		var rep *WeatherReport
+		var err error
+		if offlineMode {
+			rep = OfflineSampleWeather(lat, lon, profiles)
+		} else {
+			rep, err = FetchOpenMeteo(lat, lon, profiles)
+			if err != nil {
+				rep = OfflineSampleWeather(lat, lon, profiles)
+			}
+		}
+		s.mu.Lock()
+		if err != nil {
+			s.addLog(fmt.Sprintf("Live weather fetch failed (%v) — using offline sample", err))
+		}
+		s.weather = rep
+		s.lastFetchAt = now
+		s.lastLat, s.lastLon = lat, lon
+		s.hasLastPos = true
+
+		locDesc := fmt.Sprintf("%.2f, %.2f", lat, lon)
+		if frame.Label != "" {
+			locDesc = frame.Label
+		}
+		s.addLog(fmt.Sprintf("Weather at %s: %s [%s] (%.0f°F) — %s",
+			locDesc, rep.Description, rep.ProfileLabel, rep.TemperatureF, rep.LocalTimeStr))
+	}
+
+	if s.weather != nil {
+		cooldown := 2 * time.Minute
+		if demoMode {
+			cooldown = 0
+		}
+		weatherCmds := s.controller.PlanWeatherCommands(
+			s.weather.Category,
+			s.weather.ATSWeatherIndex,
+			s.weather.ATSSkyboxIndex,
+			useSkybox,
+			lockRain,
+			instantTrans,
+			cooldown,
+			now,
+			false,
+		)
+		timeCmd := s.controller.PlanTimeCommand(timeMode, s.weather.LocalTime, frame.GameTimeMinutes, frame.OnJob, false)
+
+		batch := append([]string(nil), weatherCmds...)
+		if timeCmd != "" {
+			batch = append(batch, timeCmd)
+		}
+
+		if len(batch) > 0 {
+			// Cab load-in / unpause grace period: wait 4 seconds AFTER ATS actually unpauses
+			// into the live cab (Main Menu / loading screen / Map -> Drive) so DirectInput,
+			// plugins, and skyboxes are 100% awake before our first ` keypress.
+			if s.settings.LiveKeys && !demoMode && !s.unpausedAt.IsZero() && now.Sub(s.unpausedAt) < 4*time.Second {
+				return
+			}
+			// Wheel-Safe protection: NEVER pop the console while driving!
+			if s.settings.LiveKeys && wheelSafe && s.truckMoving {
+				s.pendingAutoReason = fmt.Sprintf(
+					"Live update ready (%s) — waiting until truck stops so wheel input isn't interrupted",
+					s.weather.ProfileLabel,
+				)
+				return
+			}
+			s.pendingAutoReason = ""
+
+			summary := fmt.Sprintf("%s (%.0fF) at GPS %.2f, %.2f",
+				s.weather.ProfileLabel, s.weather.TemperatureF, lat, lon)
+			// Hard cooldown between automatic console attempts so a loop is impossible.
+			if s.settings.LiveKeys && time.Since(s.lastAutoAttemptAt) < 8*time.Second {
+				return
+			}
+			s.lastAutoAttemptAt = time.Now()
+			if s.dispatchBatch(summary, batch, false) {
+				if len(weatherCmds) > 0 {
+					s.controller.MarkWeatherApplied(
+						s.weather.Category,
+						s.weather.ATSWeatherIndex,
+						s.weather.ATSSkyboxIndex,
+						lockRain,
+						now,
+					)
+				}
+				if timeCmd != "" {
+					s.controller.MarkTimeApplied()
+				}
+			}
+		} else {
+			s.pendingAutoReason = ""
+		}
+	}
+}
+
+func (s *AppState) TriggerTestProfile(category string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rule, ok := s.settings.WeatherProfiles[category]
+	if !ok {
+		return false
+	}
+	cmds := s.controller.PlanWeatherCommands(
+		category,
+		rule.WeatherIndex,
+		rule.SkyboxIndex,
+		s.settings.UseSkyboxControl,
+		s.settings.LockVanillaRain,
+		true,
+		0,
+		time.Now(),
+		true,
+	)
+	summary := fmt.Sprintf("Manual Test: %s (Weather %d f, Skybox %d)",
+		ProfileDisplayName(category), rule.WeatherIndex, rule.SkyboxIndex)
+	s.addLog(summary)
+	if s.dispatchBatch(summary, cmds, true) {
+		s.pendingManual = nil
+		s.pendingManualSummary = ""
+		s.controller.MarkWeatherApplied(
+			category,
+			rule.WeatherIndex,
+			rule.SkyboxIndex,
+			s.settings.LockVanillaRain,
+			time.Now(),
+		)
+	} else {
+		s.pendingManual = cmds
+		s.pendingManualSummary = summary
+		s.addLog("Queued! Click back into ATS (unpaused) to apply immediately.")
+	}
+	return true
+}
+
+func (s *AppState) TriggerForceWeather() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.weather == nil {
+		s.addLog("No weather loaded yet — connect to ATS or enable Demo Mode first.")
+		return
+	}
+	cmds := s.controller.PlanWeatherCommands(
+		s.weather.Category,
+		s.weather.ATSWeatherIndex,
+		s.weather.ATSSkyboxIndex,
+		s.settings.UseSkyboxControl,
+		s.settings.LockVanillaRain,
+		true,
+		0,
+		time.Now(),
+		true,
+	)
+	summary := fmt.Sprintf("Manual Weather Sync: %s (%.0fF)",
+		s.weather.ProfileLabel, s.weather.TemperatureF)
+	if s.dispatchBatch(summary, cmds, true) {
+		s.pendingManual = nil
+		s.pendingManualSummary = ""
+		s.controller.MarkWeatherApplied(
+			s.weather.Category,
+			s.weather.ATSWeatherIndex,
+			s.weather.ATSSkyboxIndex,
+			s.settings.LockVanillaRain,
+			time.Now(),
+		)
+	} else {
+		s.pendingManual = cmds
+		s.pendingManualSummary = summary
+		s.addLog("Queued weather sync! Click back into ATS (unpaused) to apply.")
+	}
+}
+
+func (s *AppState) TriggerForceTime() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.weather == nil {
+		s.addLog("No local time loaded yet — connect to ATS or enable Demo Mode first.")
+		return
+	}
+	cmd := s.controller.PlanTimeCommand("startup", s.weather.LocalTime, s.telemetry.GameTimeMinutes, false, true)
+	summary := fmt.Sprintf("Manual Time Sync: %s (%s)",
+		s.weather.LocalTimeStr, s.weather.TimezoneName)
+	if s.dispatchBatch(summary, []string{cmd}, true) {
+		s.pendingManual = nil
+		s.pendingManualSummary = ""
+		s.controller.MarkTimeApplied()
+	} else {
+		s.pendingManual = []string{cmd}
+		s.pendingManualSummary = summary
+		s.addLog("Queued time sync! Click back into ATS (unpaused) to apply.")
+	}
+}
+
+func (s *AppState) startLoop() {
+	go func() {
+		s.tick()
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			s.tick()
+		}
+	}()
+}
+
+func main() {
+	noBrowser := flag.Bool("no-browser", false, "Do not automatically open the dashboard in your browser")
+	demo := flag.Bool("demo", false, "Start in Demo Road Trip mode")
+	offline := flag.Bool("offline", false, "Use offline sample weather instead of Open-Meteo")
+	port := flag.Int("port", 48270, "Local dashboard port")
+	buildMod := flag.String("build-mod", "", "Generate ats_live_weather_companion.scs to this path and exit")
+	flag.Parse()
+
+	if *buildMod != "" {
+		data, err := BuildCompanionSCSBytes(DefaultCompanionModOptions(time.Now()))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to build .scs mod: %v\n", err)
+			os.Exit(1)
+		}
+		if err := os.MkdirAll(filepath.Dir(*buildMod), 0755); err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to create directory: %v\n", err)
+			os.Exit(1)
+		}
+		if err := os.WriteFile(*buildMod, data, 0644); err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to write .scs mod: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Built companion mod: %s (%d bytes)\n", *buildMod, len(data))
+		return
+	}
+
+	app := newAppState(*demo, *offline)
+	app.startLoop()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(embeddedUI))
+	})
+
+	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		app.mu.Lock()
+		payload := map[string]any{
+			"settings":          app.settings,
+			"telemetry":         app.telemetry,
+			"lat":               app.lat,
+			"lon":               app.lon,
+			"truckSpeedMph":     app.truckSpeedMph,
+			"truckMoving":       app.truckMoving,
+			"weather":           app.weather,
+			"setup":             CheckATSSetup(),
+			"autoStart":         IsAutoStartEnabled(),
+			"pendingCommands":   app.pendingManual,
+			"pendingAutoReason": app.pendingAutoReason,
+			"logs":              app.logs,
+		}
+		app.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(payload)
+	})
+
+	mux.HandleFunc("/api/settings", func(w http.ResponseWriter, r *http.Request) {
+		var patch struct {
+			LiveKeys             *bool                         `json:"liveKeys"`
+			DemoMode             *bool                         `json:"demoMode"`
+			TimeSyncMode         *string                       `json:"timeSyncMode"`
+			UseSkyboxControl     *bool                         `json:"useSkyboxControl"`
+			LockVanillaRain      *bool                         `json:"lockVanillaRain"`
+			InstantTransition    *bool                         `json:"instantTransition"`
+			WheelSafeStoppedOnly *bool                         `json:"wheelSafeStoppedOnly"`
+			HeavyTextureDelay    *bool                         `json:"heavyTextureDelay"`
+			AutoHideWhenClosed   *bool                         `json:"autoHideWhenClosed"`
+			WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
+			ResetProfiles        bool                          `json:"resetProfiles"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&patch)
+
+		app.mu.Lock()
+		if patch.LiveKeys != nil {
+			wasLive := app.settings.LiveKeys
+			app.settings.LiveKeys = *patch.LiveKeys
+			if *patch.LiveKeys && !wasLive {
+				app.controller.ResetSession()
+			}
+			app.addLog(fmt.Sprintf("Live ATS console control set to %v", *patch.LiveKeys))
+		}
+		if patch.DemoMode != nil {
+			app.settings.DemoMode = *patch.DemoMode
+			app.hasLastPos = false
+			app.controller.ResetSession()
+			app.addLog(fmt.Sprintf("Demo Road Trip mode set to %v", *patch.DemoMode))
+		}
+		if patch.TimeSyncMode != nil {
+			app.settings.TimeSyncMode = *patch.TimeSyncMode
+			app.controller.StartupTimeSynced = false
+			app.controller.BetweenJobsTimeSynced = false
+			app.addLog("Time-of-day sync mode set to: " + *patch.TimeSyncMode)
+		}
+		if patch.UseSkyboxControl != nil {
+			app.settings.UseSkyboxControl = *patch.UseSkyboxControl
+			app.addLog(fmt.Sprintf("Skybox profile control (g_set_skybox) set to %v", *patch.UseSkyboxControl))
+		}
+		if patch.LockVanillaRain != nil {
+			app.settings.LockVanillaRain = *patch.LockVanillaRain
+			app.controller.VanillaRainLocked = false
+			app.addLog(fmt.Sprintf("Auto-lock vanilla rain set to %v", *patch.LockVanillaRain))
+		}
+		if patch.InstantTransition != nil {
+			app.settings.InstantTransition = *patch.InstantTransition
+			modeName := "Gradual (i)"
+			if *patch.InstantTransition {
+				modeName = "Instant (f)"
+			}
+			app.addLog("Automatic weather transition mode set to: " + modeName)
+		}
+		if patch.WheelSafeStoppedOnly != nil {
+			app.settings.WheelSafeStoppedOnly = *patch.WheelSafeStoppedOnly
+			app.addLog(fmt.Sprintf("Wheel-Safe (Stopped Only) mode set to %v", *patch.WheelSafeStoppedOnly))
+		}
+		if patch.HeavyTextureDelay != nil {
+			app.settings.HeavyTextureDelay = *patch.HeavyTextureDelay
+			app.addLog(fmt.Sprintf("8K/16K Texture Mod Delay set to %v", *patch.HeavyTextureDelay))
+		}
+		if patch.AutoHideWhenClosed != nil {
+			app.settings.AutoHideWhenClosed = *patch.AutoHideWhenClosed
+			app.addLog(fmt.Sprintf("Auto-Hide HUD when ATS is closed set to %v", *patch.AutoHideWhenClosed))
+		}
+		if patch.ResetProfiles {
+			app.settings.WeatherProfiles = DefaultWeatherProfiles()
+			app.addLog("Reset weather profile mappings to defaults.")
+		} else if len(patch.WeatherProfiles) > 0 {
+			for k, v := range patch.WeatherProfiles {
+				app.settings.WeatherProfiles[k] = v
+			}
+			app.addLog("Updated custom weather profile skybox mappings.")
+		}
+		app.saveSettings()
+		app.mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	mux.HandleFunc("/api/test-profile", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Category string `json:"category"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+
+		w.Header().Set("Content-Type", "application/json")
+		if !app.TriggerTestProfile(req.Category) {
+			_, _ = w.Write([]byte(`{"ok":false,"error":"unknown weather profile"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	mux.HandleFunc("/api/force-weather", func(w http.ResponseWriter, r *http.Request) {
+		app.TriggerForceWeather()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	mux.HandleFunc("/api/force-time", func(w http.ResponseWriter, r *http.Request) {
+		app.TriggerForceTime()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	mux.HandleFunc("/api/setup/enable-console", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := EnableATSConsoleInConfig(); err != nil {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		app.mu.Lock()
+		app.addLog("Enabled g_developer and g_console in ATS config.cfg (backup saved as config.cfg.bak).")
+		app.mu.Unlock()
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	mux.HandleFunc("/api/setup/install-plugin", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := InstallBundledTelemetryPlugin(); err != nil {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		app.mu.Lock()
+		app.addLog("Installed telemetry plugin into ATS plugins folder!")
+		app.mu.Unlock()
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	mux.HandleFunc("/api/setup/open-plugins", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		st := CheckATSSetup()
+		if !st.PluginsDirFound {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":    false,
+				"error": "Could not auto-detect your ATS Steam folder. Open Steam -> right-click ATS -> Manage -> Browse local files -> bin/win_x64/plugins",
+			})
+			return
+		}
+		_ = os.MkdirAll(st.PluginsDir, 0755)
+		OpenFolder(st.PluginsDir)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	mux.HandleFunc("/api/setup/install-scs-mod", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		dst, err := InstallCompanionSCSMod(time.Now())
+		if err != nil {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		app.mu.Lock()
+		app.addLog(fmt.Sprintf("Installed/updated companion mod at %s (Day %d of year, boosted storms).",
+			dst, time.Now().YearDay()))
+		app.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "path": dst})
+	})
+
+	mux.HandleFunc("/api/setup/open-mods", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		modDir := detectATSModDir()
+		_ = os.MkdirAll(modDir, 0755)
+		OpenFolder(modDir)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	mux.HandleFunc("/api/setup/autostart", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Enable bool `json:"enable"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		if err := SetAutoStartEnabled(req.Enable); err != nil {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		app.mu.Lock()
+		if req.Enable {
+			app.addLog("Enabled Start with Windows — app will wait silently in tray until ATS launches!")
+		} else {
+			app.addLog("Disabled Start with Windows.")
+		}
+		app.mu.Unlock()
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+		go func() {
+			time.Sleep(180 * time.Millisecond)
+			RequestAppQuit()
+		}()
+	})
+
+	addr := fmt.Sprintf("127.0.0.1:%d", *port)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		// Single-instance guard: if ATS Live Weather is already running on this port,
+		// just open its existing dashboard in the browser and exit cleanly so two copies never fight!
+		existingURL := "http://" + addr
+		probeClient := &http.Client{Timeout: 800 * time.Millisecond}
+		if resp, pErr := probeClient.Get(existingURL + "/api/status"); pErr == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				fmt.Println("ATS Live Weather is already running at", existingURL)
+				if !*noBrowser {
+					OpenBrowser(existingURL)
+				}
+				return
+			}
+		}
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to start local server: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
+	url := "http://" + ln.Addr().String()
+	fmt.Println("==========================================")
+	fmt.Println("  ATS Live Weather v2.2 is running!")
+	fmt.Println("  Dashboard:", url)
+	fmt.Println("  In-Game Hotkeys: Ctrl+Shift+M (Menu), Ctrl+Shift+H (Hide HUD)")
+	fmt.Println("==========================================")
+
+	// Serve the optional web dashboard in the background.
+	go func() {
+		if err := http.Serve(ln, mux); err != nil {
+			fmt.Fprintf(os.Stderr, "Server stopped: %v\n", err)
+		}
+	}()
+
+	// Smart browser launch: only auto-open the setup dashboard if first-time ATS setup
+	// is still incomplete. Once configured, the app starts silently in the System Tray + HUD!
+	if !*noBrowser {
+		st := CheckATSSetup()
+		if !st.DeveloperEnabled || !st.ConsoleEnabled || !st.TelemetryPluginOK {
+			OpenBrowser(url)
+		}
+	}
+
+	// Run native Windows System Tray + In-Game HUD Overlay on main OS thread (blocks until Quit).
+	RunDesktopUI(app, url)
+}

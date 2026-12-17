@@ -1,0 +1,208 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/binary"
+	"io"
+	"math"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestATSProjectionSectors(t *testing.T) {
+	laX, laZ := LatLonToATS(34.05, -118.24)
+	if laX < -108000 || laX > -98000 || laZ < 12000 || laZ > 20000 {
+		t.Fatalf("unexpected LA coords: (%f, %f)", laX, laZ)
+	}
+	lat, lon := ATSToLatLon(laX, laZ)
+	if math.Abs(lat-34.05) > 0.01 || math.Abs(lon-(-118.24)) > 0.01 {
+		t.Fatalf("LA roundtrip mismatch: (%f, %f)", lat, lon)
+	}
+
+	seaX, seaZ := LatLonToATS(47.61, -122.33)
+	if seaX < -104000 || seaX > -95000 || seaZ < -68000 || seaZ > -58000 {
+		t.Fatalf("unexpected Seattle coords: (%f, %f)", seaX, seaZ)
+	}
+}
+
+func TestSixWeatherProfiles(t *testing.T) {
+	profiles := DefaultWeatherProfiles()
+
+	// Clear sky
+	_, cat, _, w, sky := ClassifyWMO(0, 10, 0, true, profiles)
+	if cat != "clear" || w != 0 || sky != 1 {
+		t.Fatalf("clear mismatch: cat=%s w=%d sky=%d", cat, w, sky)
+	}
+	// Overcast
+	_, cat, _, w, sky = ClassifyWMO(3, 90, 0, true, profiles)
+	if cat != "overcast" || w != 0 || sky != 2 {
+		t.Fatalf("overcast mismatch: cat=%s w=%d sky=%d", cat, w, sky)
+	}
+	// Fog
+	_, cat, _, w, sky = ClassifyWMO(45, 80, 0, true, profiles)
+	if cat != "fog" || w != 0 || sky != 3 {
+		t.Fatalf("fog mismatch: cat=%s w=%d sky=%d", cat, w, sky)
+	}
+	// Light/moderate rain
+	_, cat, _, w, sky = ClassifyWMO(61, 90, 1.5, true, profiles)
+	if cat != "rain" || w != 1 || sky != 1 {
+		t.Fatalf("rain mismatch: cat=%s w=%d sky=%d", cat, w, sky)
+	}
+	// Heavy storm
+	_, cat, _, w, sky = ClassifyWMO(95, 100, 8.0, true, profiles)
+	if cat != "storm" || w != 1 || sky != 3 {
+		t.Fatalf("storm mismatch: cat=%s w=%d sky=%d", cat, w, sky)
+	}
+}
+
+func TestControllerSkyboxCommands(t *testing.T) {
+	ctrl := NewSyncController()
+	now := time.Now()
+
+	// First transition into Fog should lock vanilla rain + set weather 0 + skybox 3
+	cmds := ctrl.PlanWeatherCommands("fog", 0, 3, true, true, false, 2*time.Minute, now, false)
+	if len(cmds) != 3 || cmds[0] != "g_bad_weather_factor 0" || cmds[1] != "g_set_weather 0 i" || cmds[2] != "g_set_skybox 3" {
+		t.Fatalf("unexpected initial fog commands: %v", cmds)
+	}
+	ctrl.MarkWeatherApplied("fog", 0, 3, true, now)
+
+	// Transition from Fog (0/3) to Overcast (0/2) after cooldown should only switch skybox!
+	cmds2 := ctrl.PlanWeatherCommands("overcast", 0, 2, true, true, false, 2*time.Minute, now.Add(3*time.Minute), false)
+	if len(cmds2) != 1 || cmds2[0] != "g_set_skybox 2" {
+		t.Fatalf("expected only skybox change from fog to overcast, got: %v", cmds2)
+	}
+
+	// Instant test transition into Heavy Storm should send g_set_weather 1 f + g_set_skybox 3
+	cmds3 := ctrl.PlanWeatherCommands("storm", 1, 3, true, true, true, 0, now.Add(4*time.Minute), true)
+	if len(cmds3) != 2 || cmds3[0] != "g_set_weather 1 f" || cmds3[1] != "g_set_skybox 3" {
+		t.Fatalf("expected instant storm commands, got: %v", cmds3)
+	}
+
+	// Gradual automatic transition into Rain should ONLY send g_set_weather 1 i (no conflicting g_set_skybox!)
+	ctrl.MarkWeatherApplied("overcast", 0, 2, true, now)
+	cmds4 := ctrl.PlanWeatherCommands("rain", 1, 1, true, true, false, 2*time.Minute, now.Add(5*time.Minute), false)
+	if len(cmds4) != 1 || cmds4[0] != "g_set_weather 1 i" {
+		t.Fatalf("expected gradual rain without skybox override, got: %v", cmds4)
+	}
+}
+
+func TestCompanionSCSArchive(t *testing.T) {
+	opts := DefaultCompanionModOptions(time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC))
+	data, err := BuildCompanionSCSBytes(opts)
+	if err != nil {
+		t.Fatalf("BuildCompanionSCSBytes failed: %v", err)
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("invalid zip/.scs archive: %v", err)
+	}
+
+	found := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open %s: %v", f.Name, err)
+		}
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		found[f.Name] = string(b)
+	}
+
+	if !strings.Contains(found["manifest.sii"], `category[]: "weather_setup"`) {
+		t.Fatalf("manifest.sii missing weather_setup category: %s", found["manifest.sii"])
+	}
+	if !strings.Contains(found["def/env_data.sii"], "day_in_year: 346") ||
+		!strings.Contains(found["def/env_data.sii"], "thunderstorm_probability: 0.70") {
+		t.Fatalf("env_data.sii unexpected content: %s", found["def/env_data.sii"])
+	}
+}
+
+func TestParseSCSTelemetryBytes(t *testing.T) {
+	buf := make([]byte, 4400)
+	buf[0] = 1
+	buf[4] = 0
+	binary.LittleEndian.PutUint32(buf[52:56], 2)
+	binary.LittleEndian.PutUint32(buf[64:68], 905)
+	binary.LittleEndian.PutUint64(buf[2200:2208], math.Float64bits(-99671.4))
+	binary.LittleEndian.PutUint64(buf[2208:2216], math.Float64bits(42.5))
+	binary.LittleEndian.PutUint64(buf[2216:2224], math.Float64bits(-63054.2))
+	buf[4300] = 1 // special_b.onJob = true
+
+	f := ParseSCSTelemetryBytes(buf)
+	if !f.Connected || f.Paused || !f.OnJob || f.GameID != 2 || f.GameTimeMinutes != 905 {
+		t.Fatalf("unexpected header/job parse: %+v", f)
+	}
+	if math.Abs(f.X-(-99671.4)) > 0.001 || math.Abs(f.Z-(-63054.2)) > 0.001 {
+		t.Fatalf("unexpected coords parse: (%f, %f)", f.X, f.Z)
+	}
+}
+
+func TestSafeTimeSyncNoWraparound(t *testing.T) {
+	ctrl := NewSyncController()
+	realTime := time.Date(2026, 12, 12, 14, 30, 0, 0, time.UTC)
+
+	if cmd := ctrl.PlanTimeCommand("continuous_forward", realTime, 900, false, false); cmd != "" {
+		t.Fatalf("expected wraparound to be blocked, got %q", cmd)
+	}
+	if cmd := ctrl.PlanTimeCommand("continuous_forward", realTime, 840, false, false); cmd != "g_set_time 14 30" {
+		t.Fatalf("expected g_set_time 14 30, got %q", cmd)
+	}
+}
+
+func TestBetweenJobsTimeSyncLifecycle(t *testing.T) {
+	ctrl := NewSyncController()
+	realTime := time.Date(2026, 12, 13, 19, 30, 0, 0, time.UTC)
+
+	// 1. Session starts off-job with ATS clock at 10:00 (600 min) -> syncs once!
+	if cmd := ctrl.PlanTimeCommand("between_jobs", realTime, 600, false, false); cmd != "g_set_time 19 30" {
+		t.Fatalf("expected startup off-job sync, got %q", cmd)
+	}
+	ctrl.MarkTimeApplied()
+
+	// 2. Still off-job -> must NOT spam time sync again.
+	if cmd := ctrl.PlanTimeCommand("between_jobs", realTime, 1170, false, false); cmd != "" {
+		t.Fatalf("expected no duplicate sync while still off-job, got %q", cmd)
+	}
+
+	// 3. Player starts a delivery and sleeps +10 hours (ATS clock is now 05:30 = 330 min) -> MUST NOT sync while onJob!
+	if cmd := ctrl.PlanTimeCommand("between_jobs", realTime, 330, true, false); cmd != "" {
+		t.Fatalf("expected time sync locked off during active delivery, got %q", cmd)
+	}
+
+	// 4. Player finishes delivery (onJob becomes false, ATS clock is still 05:30) -> auto-resyncs!
+	if cmd := ctrl.PlanTimeCommand("between_jobs", realTime, 330, false, false); cmd != "g_set_time 19 30" {
+		t.Fatalf("expected post-delivery auto-resync, got %q", cmd)
+	}
+	ctrl.MarkTimeApplied()
+
+	// 5. Already synced after delivery -> does not repeat.
+	if cmd := ctrl.PlanTimeCommand("between_jobs", realTime, 1170, false, false); cmd != "" {
+		t.Fatalf("expected no repeat after post-delivery sync, got %q", cmd)
+	}
+}
+
+func TestPatchConfigText(t *testing.T) {
+	orig := "uset g_developer \"0\"\nuset g_console \"0\"\nuset g_traffic \"1.0\"\n"
+	patched := PatchConfigText(orig)
+	if !strings.Contains(patched, `uset g_developer "1"`) || !strings.Contains(patched, `uset g_console "1"`) {
+		t.Fatalf("config patch failed:\n%s", patched)
+	}
+	if !strings.Contains(patched, `uset g_traffic "1.0"`) {
+		t.Fatalf("unrelated setting altered:\n%s", patched)
+	}
+}
+
+func TestBuildATSExecScript(t *testing.T) {
+	script := BuildATSExecScript("Heavy Storm (55F)", []string{"g_set_weather 1 f", "g_set_skybox 3"})
+	if !strings.Contains(script, `echo "[ATSLiveWeather] Heavy Storm (55F)"`) {
+		t.Fatalf("missing header echo:\n%s", script)
+	}
+	if !strings.Contains(script, `echo "[ATSLiveWeather] > g_set_weather 1 f"`) ||
+		!strings.Contains(script, "g_set_weather 1 f\n") ||
+		!strings.Contains(script, "g_set_skybox 3\n") {
+		t.Fatalf("missing command echo or body:\n%s", script)
+	}
+}
