@@ -168,15 +168,31 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.2</span></h1>
-    <div style="display:flex; align-items:center; gap:10px;">
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.3</span></h1>
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
         <span id="connText">Connecting...</span>
       </div>
+      <button id="checkUpdBtn" class="secondary" onclick="checkUpdates()">Check for Updates</button>
       <button class="secondary" style="border-color:#7f1d1d;color:#fca5a5;" onclick="quitApp()">Quit App</button>
     </div>
   </header>
+
+  <div id="updateBanner" class="card" style="display:none; border-color:#38bdf8; background:rgba(56,189,248,0.12);">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:14px; flex-wrap:wrap;">
+      <div style="flex:1; min-width:240px;">
+        <div style="font-size:1.05rem; font-weight:700; color:var(--accent);">
+          ✨ Update Available: <span id="updVersion"></span>
+          <span style="font-size:0.82rem; font-weight:500; color:var(--muted);">(current: <span id="updCurrent"></span>)</span>
+        </div>
+        <div id="updNotes" style="margin-top:8px; white-space:pre-line; font-size:0.86rem; color:#e2e8f0;"></div>
+      </div>
+      <a id="updLink" href="https://github.com/hkyinked/ats-live-weather/releases/latest" target="_blank" style="text-decoration:none;">
+        <button class="primary" style="padding:10px 16px;">Download Update on GitHub &rarr;</button>
+      </a>
+    </div>
+  </div>
 
   <div id="pendingBanner" class="card" style="display:none; border-color:var(--warn); background:rgba(245,158,11,0.12);">
     <strong>⏳ Command queued for ATS:</strong> <span id="pendingText"></span>
@@ -412,6 +428,25 @@ async function toggleAutoStart() {
   refresh();
 }
 
+async function checkUpdates() {
+  const btn = document.getElementById('checkUpdBtn');
+  btn.textContent = 'Checking...';
+  try {
+    const info = await postJSON('/api/check-update', {});
+    if (info.error) {
+      btn.textContent = 'Check Failed';
+    } else if (info.available) {
+      btn.textContent = 'Update ' + info.latestVersion + ' Ready!';
+    } else {
+      btn.textContent = 'Up to Date (' + info.currentVersion + ')';
+    }
+    setTimeout(() => { btn.textContent = 'Check for Updates'; }, 4000);
+  } catch (e) {
+    btn.textContent = 'Check for Updates';
+  }
+  refresh();
+}
+
 async function changeTimeSync(mode) {
   await postJSON('/api/settings', { timeSyncMode: mode });
   refresh();
@@ -501,6 +536,21 @@ async function refresh() {
     const res = await fetch('/api/status');
     const st = await res.json();
     currentState = st;
+
+    if (st.version) {
+      document.getElementById('appVersion').textContent = st.version;
+    }
+    const upd = st.update || {};
+    const uBanner = document.getElementById('updateBanner');
+    if (upd.available) {
+      uBanner.style.display = 'block';
+      document.getElementById('updVersion').textContent = upd.latestVersion || '';
+      document.getElementById('updCurrent').textContent = upd.currentVersion || st.version || '';
+      document.getElementById('updNotes').textContent = upd.notes || '';
+      document.getElementById('updLink').href = upd.downloadUrl || 'https://github.com/hkyinked/ats-live-weather/releases/latest';
+    } else {
+      uBanner.style.display = 'none';
+    }
 
     const dot = document.getElementById('connDot');
     const txt = document.getElementById('connText');

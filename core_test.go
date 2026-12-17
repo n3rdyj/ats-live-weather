@@ -206,3 +206,26 @@ func TestBuildATSExecScript(t *testing.T) {
 		t.Fatalf("missing command echo or body:\n%s", script)
 	}
 }
+
+func TestVersionComparisonAndNotes(t *testing.T) {
+	if !IsVersionNewer("v2.3", "v2.4") {
+		t.Fatal("expected v2.4 > v2.3")
+	}
+	if !IsVersionNewer("v2.9", "v2.10") {
+		t.Fatal("expected v2.10 > v2.9")
+	}
+	if !IsVersionNewer("v2.3", "v2.3.1") {
+		t.Fatal("expected v2.3.1 > v2.3")
+	}
+	if IsVersionNewer("v2.3", "v2.3") {
+		t.Fatal("expected v2.3 == v2.3")
+	}
+	if IsVersionNewer("v2.3", "v2.2") {
+		t.Fatal("expected v2.2 < v2.3")
+	}
+
+	cleaned := CleanReleaseNotes("## What's New\n- **Auto Updates** with `GitHub` link\n", 200)
+	if strings.Contains(cleaned, "##") || strings.Contains(cleaned, "**") || strings.Contains(cleaned, "`") {
+		t.Fatalf("markdown not cleaned properly: %q", cleaned)
+	}
+}

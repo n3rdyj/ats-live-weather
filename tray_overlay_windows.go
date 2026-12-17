@@ -143,10 +143,13 @@ const (
 	trayCmdQuit        = 1008
 	trayCmdAutoStart   = 1009
 	trayCmdAutoHide    = 1010
+	trayCmdOpenUpdate  = 1011
+	trayCmdCheckUpdate = 1012
 
 	overlayWidth       = 360
 	compactHeight      = 84
 	menuHeight         = 436
+	menuUpdateExtra    = 44
 	cornerMargin       = 18
 )
 
@@ -314,6 +317,16 @@ func (o *desktopOverlay) shouldShowHUD() bool {
 	return true
 }
 
+func (o *desktopOverlay) currentMenuHeight() int32 {
+	o.app.mu.Lock()
+	avail := o.app.updateInfo.Available
+	o.app.mu.Unlock()
+	if avail {
+		return menuHeight + menuUpdateExtra
+	}
+	return menuHeight
+}
+
 func (o *desktopOverlay) updateWindowGeometry() {
 	if o.hwnd == 0 {
 		return
@@ -342,7 +355,7 @@ func (o *desktopOverlay) updateWindowGeometry() {
 	w := int32(overlayWidth)
 	h := int32(compactHeight)
 	if o.menuOpen {
-		h = menuHeight
+		h = o.currentMenuHeight()
 	}
 
 	x := int32(cornerMargin)
@@ -531,6 +544,21 @@ func (o *desktopOverlay) buildMenuButtons() []hudButton {
 		},
 	)
 
+	// Optional Update Available download button when a newer GitHub Release exists!
+	o.app.mu.Lock()
+	upd := o.app.updateInfo
+	o.app.mu.Unlock()
+	if upd.Available {
+		btns = append(btns, hudButton{
+			id:     "open_update",
+			label:  fmt.Sprintf("Update Available: %s -> Download", upd.LatestVersion),
+			rect:   winRect{pad, 404, int32(overlayWidth) - pad, 438},
+			bg:     colAccent,
+			fg:     rgb(8, 47, 73),
+			border: colAccent,
+		})
+	}
+
 	return btns
 }
 
@@ -565,7 +593,7 @@ func (o *desktopOverlay) paint() {
 	w := int32(overlayWidth)
 	h := int32(compactHeight)
 	if o.menuOpen {
-		h = menuHeight
+		h = o.currentMenuHeight()
 	}
 
 	memDC, _, _ := procCreateCompatibleDC.Call(hdc)
@@ -598,6 +626,7 @@ func (o *desktopOverlay) paint() {
 	liveKeys := o.app.settings.LiveKeys
 	pendingAuto := o.app.pendingAutoReason
 	wRep := o.app.weather
+	upd := o.app.updateInfo
 	lat, lon := o.app.lat, o.app.lon
 	o.app.mu.Unlock()
 
@@ -641,7 +670,11 @@ func (o *desktopOverlay) paint() {
 	if !o.menuOpen {
 		drawText(memDC, o.fontBody, colAccent, weatherLine, winRect{14, 33, w - 14, 53}, dtLeft|dtSingleLine|dtEndEllipsis)
 		drawText(memDC, o.fontSmall, colMuted, subLine, winRect{14, 52, w - 14, 68}, dtLeft|dtSingleLine|dtEndEllipsis)
-		drawText(memDC, o.fontSmall, rgb(100, 116, 139), "Ctrl+Shift+M: In-Game Menu   •   Ctrl+Shift+H: Hide HUD", winRect{14, 66, w - 14, 82}, dtLeft|dtSingleLine)
+		if upd.Available {
+			drawText(memDC, o.fontSmall, colAmber, fmt.Sprintf("Update %s available! Press Ctrl+Shift+M to download", upd.LatestVersion), winRect{14, 66, w - 14, 82}, dtLeft|dtSingleLine)
+		} else {
+			drawText(memDC, o.fontSmall, rgb(100, 116, 139), "Ctrl+Shift+M: In-Game Menu   •   Ctrl+Shift+H: Hide HUD", winRect{14, 66, w - 14, 82}, dtLeft|dtSingleLine)
+		}
 	} else {
 		// Summary box inside expanded menu
 		fillRoundedBox(memDC, winRect{14, 38, w - 14, 102}, colCard, colBorder, 10)
@@ -659,7 +692,11 @@ func (o *desktopOverlay) paint() {
 			drawText(memDC, o.fontBody, btn.fg, btn.label, btn.rect, dtCenter|dtVCenter|dtSingleLine)
 		}
 
-		drawText(memDC, o.fontSmall, colMuted, "Hotkeys: Ctrl+Shift+M Menu • H Hide • S Weather • T Time", winRect{14, 404, w - 14, 424}, dtCenter|dtSingleLine)
+		hintY := int32(404)
+		if upd.Available {
+			hintY = 448
+		}
+		drawText(memDC, o.fontSmall, colMuted, "Hotkeys: Ctrl+Shift+M Menu • H Hide • S Weather • T Time", winRect{14, hintY, w - 14, hintY + 20}, dtCenter|dtSingleLine)
 	}
 
 	procBitBlt.Call(hdc, 0, 0, uintptr(w), uintptr(h), memDC, 0, 0, srccopy)
@@ -727,6 +764,12 @@ func (o *desktopOverlay) handleButtonClick(id string) {
 		o.app.saveSettings()
 		o.app.mu.Unlock()
 		o.updateWindowGeometry()
+	case id == "open_update":
+		o.closeMenuToCompact()
+		o.app.mu.Lock()
+		u := o.app.updateInfo
+		o.app.mu.Unlock()
+		go ShowUpdatePopup(u)
 	case id == "open_web":
 		o.closeMenuToCompact()
 		OpenBrowser(o.dashboardURL)
@@ -758,8 +801,14 @@ func (o *desktopOverlay) showTrayPopupMenu() {
 	live := o.app.settings.LiveKeys
 	wheel := o.app.settings.WheelSafeStoppedOnly
 	autoHide := o.app.settings.AutoHideWhenClosed
+	upd := o.app.updateInfo
 	o.app.mu.Unlock()
 	autoStart := IsAutoStartEnabled()
+
+	if upd.Available {
+		appendItem(mfString, trayCmdOpenUpdate, fmt.Sprintf("Update Available (%s) — Download...", upd.LatestVersion))
+		appendItem(mfSeparator, 0, "")
+	}
 
 	hudFlag := uint32(mfString)
 	if !o.userHidden {
@@ -794,6 +843,7 @@ func (o *desktopOverlay) showTrayPopupMenu() {
 	appendItem(mfString, trayCmdSyncTime, "Sync Time Once Now (Ctrl+Shift+T)")
 	appendItem(mfSeparator, 0, "")
 	appendItem(mfString, trayCmdOpenWeb, "Open Full Setup & Web Dashboard")
+	appendItem(mfString, trayCmdCheckUpdate, "Check for Updates ("+AppVersion+")")
 	appendItem(mfSeparator, 0, "")
 	appendItem(mfString, trayCmdQuit, "Quit ATS Live Weather")
 
@@ -819,6 +869,13 @@ func (o *desktopOverlay) handleTrayCommand(cmd uint16) {
 		go o.app.TriggerForceTime()
 	case trayCmdOpenWeb:
 		OpenBrowser(o.dashboardURL)
+	case trayCmdOpenUpdate:
+		o.app.mu.Lock()
+		u := o.app.updateInfo
+		o.app.mu.Unlock()
+		go ShowUpdatePopup(u)
+	case trayCmdCheckUpdate:
+		o.app.CheckUpdatesAsync(true, true)
 	case trayCmdAutoStart:
 		next := !IsAutoStartEnabled()
 		if err := SetAutoStartEnabled(next); err == nil {
@@ -848,9 +905,10 @@ func (o *desktopOverlay) renderKey() string {
 			o.app.weather.Category, o.app.weather.TemperatureF,
 			o.app.weather.Description, o.app.weather.LocalTimeStr)
 	}
-	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%v|%s|%s|%s|%.2f|%.2f",
+	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%v|%v|%s|%s|%s|%s|%.2f|%.2f",
 		o.menuOpen, o.app.telemetry.Connected, o.app.telemetry.Paused, o.app.telemetry.OnJob,
 		o.app.settings.DemoMode, o.app.settings.LiveKeys, o.app.settings.WheelSafeStoppedOnly,
+		o.app.updateInfo.Available, o.app.updateInfo.LatestVersion,
 		o.app.settings.TimeSyncMode, o.app.pendingAutoReason, wKey, o.app.lat, o.app.lon)
 }
 
@@ -1021,7 +1079,7 @@ func RunDesktopUI(app *AppState, dashboardURL string) {
 		uCallbackMessage: wmTrayCallback,
 		hIcon:            hIcon,
 	}
-	tip, _ := syscall.UTF16FromString("ATS Live Weather v2.2 — Left-click: Menu | Right-click: Options")
+	tip, _ := syscall.UTF16FromString("ATS Live Weather " + AppVersion + " — Left-click: Menu | Right-click: Options")
 	copy(nid.szTip[:], tip)
 	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
 

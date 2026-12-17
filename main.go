@@ -57,6 +57,8 @@ type AppState struct {
 	pendingManual        []string
 	pendingManualSummary string
 	pendingAutoReason    string
+	updateInfo           UpdateInfo
+	popupShownTag        string
 	logs                 []string
 	settingsLoc          string
 	lastWarnAt           time.Time
@@ -86,6 +88,7 @@ func newAppState(demoMode, offlineMode bool) *AppState {
 		},
 		controller:  NewSyncController(),
 		demo:        NewDemoSimulator(),
+		updateInfo:  UpdateInfo{CurrentVersion: AppVersion, DownloadURL: GitHubReleasesPageURL},
 		settingsLoc: loc,
 	}
 	s.loadSettings()
@@ -95,7 +98,7 @@ func newAppState(demoMode, offlineMode bool) *AppState {
 	if offlineMode {
 		s.settings.OfflineMode = true
 	}
-	s.addLog("ATS Live Weather v2.2 started (System Tray + Auto-Hide In-Game HUD).")
+	s.addLog("ATS Live Weather " + AppVersion + " started (System Tray + Auto-Hide In-Game HUD).")
 	return s
 }
 
@@ -493,6 +496,35 @@ func (s *AppState) TriggerForceTime() {
 	}
 }
 
+// CheckUpdatesAsync checks GitHub Releases in the background without blocking ATS or the UI.
+// If showPopupWhenIdle is true and ATS is not currently running, opens a clean native update dialog once per version.
+func (s *AppState) CheckUpdatesAsync(showPopupWhenIdle bool, manual bool) {
+	go func() {
+		info := FetchLatestGitHubRelease()
+		s.mu.Lock()
+		s.updateInfo = info
+		atsRunning := s.telemetry.Connected
+		alreadyPopped := s.popupShownTag == info.LatestVersion && info.LatestVersion != ""
+		if info.Error != "" {
+			if manual {
+				s.addLog("Update check failed: " + info.Error)
+			}
+		} else if info.Available {
+			s.addLog(fmt.Sprintf("Update available: %s (you have %s) — %s",
+				info.LatestVersion, info.CurrentVersion, info.DownloadURL))
+			if (manual || (showPopupWhenIdle && !atsRunning)) && !alreadyPopped {
+				s.popupShownTag = info.LatestVersion
+				s.mu.Unlock()
+				ShowUpdatePopup(info)
+				return
+			}
+		} else if manual {
+			s.addLog(fmt.Sprintf("You are up to date (%s).", info.CurrentVersion))
+		}
+		s.mu.Unlock()
+	}()
+}
+
 func (s *AppState) startLoop() {
 	go func() {
 		s.tick()
@@ -500,6 +532,17 @@ func (s *AppState) startLoop() {
 		defer ticker.Stop()
 		for range ticker.C {
 			s.tick()
+		}
+	}()
+
+	// Automatic background GitHub Release check (3s after startup, then every 6 hours)
+	go func() {
+		time.Sleep(3 * time.Second)
+		s.CheckUpdatesAsync(true, false)
+		updateTicker := time.NewTicker(6 * time.Hour)
+		defer updateTicker.Stop()
+		for range updateTicker.C {
+			s.CheckUpdatesAsync(true, false)
 		}
 	}()
 }
@@ -542,6 +585,7 @@ func main() {
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		app.mu.Lock()
 		payload := map[string]any{
+			"version":           AppVersion,
 			"settings":          app.settings,
 			"telemetry":         app.telemetry,
 			"lat":               app.lat,
@@ -551,6 +595,7 @@ func main() {
 			"weather":           app.weather,
 			"setup":             CheckATSSetup(),
 			"autoStart":         IsAutoStartEnabled(),
+			"update":            app.updateInfo,
 			"pendingCommands":   app.pendingManual,
 			"pendingAutoReason": app.pendingAutoReason,
 			"logs":              app.logs,
@@ -749,6 +794,20 @@ func main() {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 
+	mux.HandleFunc("/api/check-update", func(w http.ResponseWriter, r *http.Request) {
+		info := FetchLatestGitHubRelease()
+		app.mu.Lock()
+		app.updateInfo = info
+		if info.Available {
+			app.addLog(fmt.Sprintf("Update available: %s (you have %s)", info.LatestVersion, info.CurrentVersion))
+		} else if info.Error == "" {
+			app.addLog(fmt.Sprintf("Up to date (%s).", info.CurrentVersion))
+		}
+		app.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(info)
+	})
+
 	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -784,7 +843,7 @@ func main() {
 
 	url := "http://" + ln.Addr().String()
 	fmt.Println("==========================================")
-	fmt.Println("  ATS Live Weather v2.2 is running!")
+	fmt.Println("  ATS Live Weather " + AppVersion + " is running!")
 	fmt.Println("  Dashboard:", url)
 	fmt.Println("  In-Game Hotkeys: Ctrl+Shift+M (Menu), Ctrl+Shift+H (Hide HUD)")
 	fmt.Println("==========================================")
