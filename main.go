@@ -278,7 +278,10 @@ func (s *AppState) tick() {
 		if demoMode {
 			s.addLog("Started simulated US road trip.")
 		} else {
-			s.addLog("Connected to American Truck Simulator!")
+			s.addLog("Connected to American Truck Simulator! Checking GitHub for updates...")
+			// Always run a fresh update check whenever ATS launches so users who keep
+			// the app running in the background see new releases right on their HUD!
+			s.CheckUpdatesAsync(false, false)
 		}
 	} else if !wasOnJob && frame.OnJob {
 		s.addLog("Delivery started — locking real-world time sync so sleep & deadlines stay intact.")

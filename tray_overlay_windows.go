@@ -149,7 +149,7 @@ const (
 	overlayWidth       = 360
 	compactHeight      = 84
 	menuHeight         = 436
-	menuUpdateExtra    = 44
+	menuUpdateExtra    = 58
 	cornerMargin       = 18
 )
 
@@ -694,7 +694,8 @@ func (o *desktopOverlay) paint() {
 
 		hintY := int32(404)
 		if upd.Available {
-			hintY = 448
+			drawText(memDC, o.fontSmall, colAmber, "After updating, Quit & relaunch app to clear this notice", winRect{14, 442, w - 14, 460}, dtCenter|dtSingleLine)
+			hintY = 462
 		}
 		drawText(memDC, o.fontSmall, colMuted, "Hotkeys: Ctrl+Shift+M Menu • H Hide • S Weather • T Time", winRect{14, hintY, w - 14, hintY + 20}, dtCenter|dtSingleLine)
 	}

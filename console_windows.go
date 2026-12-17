@@ -269,16 +269,14 @@ func typeCommandHardware(cmd string) {
 }
 
 // waitForTimeJumpAndLiveFrames waits for ATS to finish processing g_set_time
-// (waiting for gameTimeMinutes to update and renderTime to advance across fresh frames)
-// so the closing ` key is never swallowed during a lighting/economy/autosave hitch.
+// (waiting for gameTimeMinutes to update, then giving ATS a full 3.5s settle window
+// for economy simulation, AI traffic respawn, lighting LUT rebuild, and autosave)
+// so the closing ` key is never swallowed during the time-jump transition.
 func waitForTimeJumpAndLiveFrames(preGameTime uint32, maxWait time.Duration) {
 	deadline := time.Now().Add(maxWait)
-	timeChanged := false
-	var lastRender uint64
-	renderTicks := 0
 
 	// Minimum initial settle so ATS has received Enter and started executing the script.
-	time.Sleep(350 * time.Millisecond)
+	time.Sleep(400 * time.Millisecond)
 
 	for time.Now().Before(deadline) {
 		f := ReadLiveSCSTelemetry()
@@ -286,21 +284,15 @@ func waitForTimeJumpAndLiveFrames(preGameTime uint32, maxWait time.Duration) {
 			return
 		}
 		if f.GameTimeMinutes != preGameTime {
-			timeChanged = true
-		}
-		if timeChanged {
-			if f.RenderTime != 0 && f.RenderTime != lastRender {
-				lastRender = f.RenderTime
-				renderTicks++
-				if renderTicks >= 3 {
-					// ATS has finished the time jump and rendered 3 live frames; give a tiny buffer.
-					time.Sleep(300 * time.Millisecond)
-					return
-				}
-			}
+			// g_set_time applied! Wait 3.5s for ATS to finish rebuilding lighting,
+			// traffic, hired-driver economy, and any autosave before pressing `.
+			time.Sleep(3500 * time.Millisecond)
+			return
 		}
 		time.Sleep(60 * time.Millisecond)
 	}
+	// Fallback if game time was already identical to target minute.
+	time.Sleep(1500 * time.Millisecond)
 }
 
 // SendATSConsoleBatch executes cmds via `exec /home/ats_lw.cfg` using a strict mutex

@@ -1,4 +1,4 @@
-# ATS Live Weather v2.3.1
+# ATS Live Weather v2.3.2
 
 Real-time GPS weather, seasonal daylight, and smart time-of-day companion app for **American Truck Simulator**.
 

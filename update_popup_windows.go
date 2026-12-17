@@ -28,6 +28,8 @@ func ShowUpdatePopup(info UpdateInfo) {
 			"Current version:  %s\n"+
 			"New version:      %s\n\n"+
 			"What's new:\n%s\n\n"+
+			"Note: After downloading, click Quit App (System Tray or In-Game Menu), "+
+			"replace ATS-Live-Weather.exe, and relaunch the app so this notice clears.\n\n"+
 			"Open the GitHub download page now?",
 		info.CurrentVersion, info.LatestVersion, notes,
 	)
