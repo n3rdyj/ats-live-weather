@@ -29,6 +29,12 @@ type SetupStatus struct {
 
 const scsPluginReleaseURL = "https://github.com/RenCloud/scs-sdk-plugin/releases"
 
+var (
+	reSteamLibPath = regexp.MustCompile(`"path"\s+"([^"]+)"`)
+	reDevEnabled   = regexp.MustCompile(`(?m)^\s*uset\s+g_developer\s+"1"`)
+	reConEnabled   = regexp.MustCompile(`(?m)^\s*uset\s+g_console\s+"1"`)
+)
+
 func detectATSHomeDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -71,8 +77,7 @@ func detectSteamLibraries() []string {
 			libs = append(libs, r)
 			vdf := filepath.Join(r, "steamapps", "libraryfolders.vdf")
 			if data, err := os.ReadFile(vdf); err == nil {
-				re := regexp.MustCompile(`"path"\s+"([^"]+)"`)
-				for _, m := range re.FindAllStringSubmatch(string(data), -1) {
+				for _, m := range reSteamLibPath.FindAllStringSubmatch(string(data), -1) {
 					p := strings.ReplaceAll(m[1], `\\`, `\`)
 					libs = append(libs, p)
 				}
@@ -122,8 +127,8 @@ func CheckATSSetup() SetupStatus {
 	if data, err := os.ReadFile(st.ConfigPath); err == nil {
 		st.ConfigFound = true
 		text := string(data)
-		st.DeveloperEnabled = regexp.MustCompile(`(?m)^\s*uset\s+g_developer\s+"1"`).MatchString(text)
-		st.ConsoleEnabled = regexp.MustCompile(`(?m)^\s*uset\s+g_console\s+"1"`).MatchString(text)
+		st.DeveloperEnabled = reDevEnabled.MatchString(text)
+		st.ConsoleEnabled = reConEnabled.MatchString(text)
 	}
 
 	pluginsDir, found := detectATSPluginsDir()

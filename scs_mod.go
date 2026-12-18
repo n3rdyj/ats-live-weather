@@ -57,11 +57,12 @@ func BuildCompanionSCSBytes(opts CompanionModOptions) ([]byte, error) {
 	manifest := `SiiNunit
 {
 mod_package : .ats_live_weather_companion {
-	package_version: "1.1"
+	package_version: "1.2"
 	display_name: "ATS Live Weather Companion (Seasons & Storms)"
 	author: "ATS Live Weather"
 	category[]: "weather_setup"
 	category[]: "graphics"
+	mp_mod_optional: true
 	description_file: "mod_description.txt"
 }
 }

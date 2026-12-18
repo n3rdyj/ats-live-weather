@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 )
@@ -177,7 +178,15 @@ type openMeteoResponse struct {
 	} `json:"current"`
 }
 
-var httpClient = &http.Client{Timeout: 10 * time.Second}
+// Tuned low-memory HTTP client that closes idle sockets quickly instead of hoarding them.
+var httpClient = &http.Client{
+	Timeout: 10 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        2,
+		MaxIdleConnsPerHost: 2,
+		IdleConnTimeout:     30 * time.Second,
+	},
+}
 
 func FetchOpenMeteo(lat, lon float64, profiles map[string]WeatherProfileRule) (*WeatherReport, error) {
 	url := fmt.Sprintf(
@@ -202,7 +211,7 @@ func FetchOpenMeteo(lat, lon float64, profiles map[string]WeatherProfileRule) (*
 	}
 
 	var data openMeteoResponse
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&data); err != nil {
 		return nil, err
 	}
 

@@ -111,8 +111,9 @@ func TestCompanionSCSArchive(t *testing.T) {
 		found[f.Name] = string(b)
 	}
 
-	if !strings.Contains(found["manifest.sii"], `category[]: "weather_setup"`) {
-		t.Fatalf("manifest.sii missing weather_setup category: %s", found["manifest.sii"])
+	if !strings.Contains(found["manifest.sii"], `category[]: "weather_setup"`) ||
+		!strings.Contains(found["manifest.sii"], `mp_mod_optional: true`) {
+		t.Fatalf("manifest.sii missing required Convoy/category fields: %s", found["manifest.sii"])
 	}
 	if !strings.Contains(found["def/env_data.sii"], "day_in_year: 346") ||
 		!strings.Contains(found["def/env_data.sii"], "thunderstorm_probability: 0.70") {

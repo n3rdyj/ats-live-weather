@@ -3,6 +3,7 @@
 package main
 
 import (
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -18,19 +19,23 @@ var (
 	procMapViewOfFile = kernel32.NewProc("MapViewOfFile")
 	procUnmapViewFile = kernel32.NewProc("UnmapViewOfFile")
 	procCloseHandle   = kernel32.NewProc("CloseHandle")
+
+	// Pre-allocated once at startup so polling telemetry allocates zero heap memory.
+	mmfNameUTF16, _ = syscall.UTF16PtrFromString(`Local\SCSTelemetry`)
+	mmfBufMu        sync.Mutex
+	mmfReadBuf      [mmfReadSize]byte
 )
 
 // ReadLiveSCSTelemetry reads `Local\SCSTelemetry` shared memory exposed by scs-telemetry.dll.
 func ReadLiveSCSTelemetry() TelemetryFrame {
-	namePtr, err := syscall.UTF16PtrFromString(`Local\SCSTelemetry`)
-	if err != nil {
+	if mmfNameUTF16 == nil {
 		return TelemetryFrame{}
 	}
 
 	handle, _, _ := procOpenFileMapW.Call(
 		uintptr(fileMapRead),
 		0,
-		uintptr(unsafe.Pointer(namePtr)),
+		uintptr(unsafe.Pointer(mmfNameUTF16)),
 	)
 	if handle == 0 {
 		return TelemetryFrame{}
@@ -49,9 +54,11 @@ func ReadLiveSCSTelemetry() TelemetryFrame {
 	}
 	defer procUnmapViewFile.Call(addr)
 
-	buf := make([]byte, mmfReadSize)
+	mmfBufMu.Lock()
 	src := unsafe.Slice((*byte)(unsafe.Pointer(addr)), mmfReadSize)
-	copy(buf, src)
+	copy(mmfReadBuf[:], src)
+	frame := ParseSCSTelemetryBytes(mmfReadBuf[:])
+	mmfBufMu.Unlock()
 
-	return ParseSCSTelemetryBytes(buf)
+	return frame
 }

@@ -1,4 +1,4 @@
-# ATS Live Weather v2.3.2
+# ATS Live Weather v2.4
 
 Real-time GPS weather, seasonal daylight, and smart time-of-day companion app for **American Truck Simulator**.
 
@@ -75,6 +75,17 @@ Pulls live local weather from **Open-Meteo** (free, no API key) every ~30 km (~1
 ### Smart "Between Jobs Only" Time Sync & Sleep Compatibility
 - **Between Jobs Only (Recommended):** Automatically locks time sync **OFF** while you're hauling an active delivery (`On Delivery`), so truck-stop sleeping (+10 hr rest) and delivery deadlines work 100% normally. Once you drop off your trailer (`Between Jobs`), ATS's clock automatically resyncs to real-world local time for your truck's timezone!
 - **World of Trucks (External Contracts) Tip:** Online External Contracts count down in real-world hours instead of in-game hours, so you can sleep at truck stops and press **`Ctrl + Shift + T`** afterward to jump right back to real-world time with zero late-delivery penalty.
+
+---
+
+## Convoy Multiplayer & Dedicated Servers
+
+- **`ats_live_weather_companion.scs` is Convoy-Optional (`mp_mod_optional: true`):**
+  - Dedicated server admins can place `ats_live_weather_companion.scs` on the server (and set `mods_optioning: true` in `server_config.sii`) so everyone gets real-world seasonal daylight and boosted storms without blocking players who don't have it installed.
+- **Joining a Dedicated Server (`amtrucks_server`):**
+  - Because the dedicated server controls global time and weather for all players, set **Time Sync → `Off`** and **Live Control → `OFF (Dry-Run)`** so you keep the live GPS weather/temp/local-time HUD without fighting the server. Server moderators can type `/set_time HH:MM` in Convoy chat to sync the server's clock.
+- **Peer-to-Peer Convoy (Hosted Inside ATS):**
+  - Only the **Host** should have **Live Control → `ON`** (with **Time Sync → `Off`** and **Wheel-Safe Mode → `ON`**) so the host's live GPS weather syncs across the convoy. Joining clients should set **Live Control → `OFF`**.
 
 ---
 

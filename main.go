@@ -59,6 +59,9 @@ type AppState struct {
 	pendingAutoReason    string
 	updateInfo           UpdateInfo
 	popupShownTag        string
+	cachedSetup          SetupStatus
+	cachedAutoStart      bool
+	cachedSetupAt        time.Time
 	logs                 []string
 	settingsLoc          string
 	lastWarnAt           time.Time
@@ -148,10 +151,28 @@ func (s *AppState) saveSettings() {
 
 func (s *AppState) addLog(msg string) {
 	line := fmt.Sprintf("[%s] %s", time.Now().Format("15:04:05"), msg)
-	s.logs = append([]string{line}, s.logs...)
-	if len(s.logs) > 50 {
-		s.logs = s.logs[:50]
+	const maxLogs = 50
+	n := len(s.logs)
+	if n >= maxLogs {
+		n = maxLogs - 1
 	}
+	next := make([]string, n+1)
+	next[0] = line
+	copy(next[1:], s.logs[:n])
+	s.logs = next
+}
+
+func (s *AppState) getSetupCachedLocked() (SetupStatus, bool) {
+	if time.Since(s.cachedSetupAt) > 10*time.Second {
+		s.cachedSetup = CheckATSSetup()
+		s.cachedAutoStart = IsAutoStartEnabled()
+		s.cachedSetupAt = time.Now()
+	}
+	return s.cachedSetup, s.cachedAutoStart
+}
+
+func (s *AppState) invalidateSetupCacheLocked() {
+	s.cachedSetupAt = time.Time{}
 }
 
 func (s *AppState) dispatchBatch(summary string, cmds []string, autoFocus bool) bool {
@@ -219,7 +240,7 @@ func (s *AppState) updateMotionLocked(frame TelemetryFrame, demoMode bool, now t
 	}
 }
 
-func (s *AppState) tick() {
+func (s *AppState) tick() bool {
 	s.mu.Lock()
 	demoMode := s.settings.DemoMode
 	offlineMode := s.settings.OfflineMode
@@ -228,7 +249,6 @@ func (s *AppState) tick() {
 	lockRain := s.settings.LockVanillaRain
 	instantTrans := s.settings.InstantTransition
 	wheelSafe := s.settings.WheelSafeStoppedOnly
-	profiles := s.cloneProfilesLocked()
 	s.mu.Unlock()
 
 	var frame TelemetryFrame
@@ -266,7 +286,7 @@ func (s *AppState) tick() {
 			s.pendingAutoReason = ""
 			s.unpausedAt = time.Time{}
 		}
-		return
+		return false
 	}
 	if !wasConnected {
 		s.connectedAt = now
@@ -290,7 +310,7 @@ func (s *AppState) tick() {
 	}
 	if frame.Paused {
 		s.unpausedAt = time.Time{}
-		return
+		return true
 	}
 	if wasPaused || s.unpausedAt.IsZero() {
 		// Just entered the live cab from the Main Menu, loading screen, Map, or Pause menu!
@@ -304,6 +324,8 @@ func (s *AppState) tick() {
 	expired := now.Sub(s.lastFetchAt) >= 5*time.Minute
 
 	if moved || expired || s.weather == nil {
+		// Only clone profile map when actually fetching new weather (~every 5 min or 30 km).
+		profiles := s.cloneProfilesLocked()
 		s.mu.Unlock()
 		var rep *WeatherReport
 		var err error
@@ -360,7 +382,7 @@ func (s *AppState) tick() {
 			// into the live cab (Main Menu / loading screen / Map -> Drive) so DirectInput,
 			// plugins, and skyboxes are 100% awake before our first ` keypress.
 			if s.settings.LiveKeys && !demoMode && !s.unpausedAt.IsZero() && now.Sub(s.unpausedAt) < 4*time.Second {
-				return
+				return true
 			}
 			// Wheel-Safe protection: NEVER pop the console while driving!
 			if s.settings.LiveKeys && wheelSafe && s.truckMoving {
@@ -368,7 +390,7 @@ func (s *AppState) tick() {
 					"Live update ready (%s) — waiting until truck stops so wheel input isn't interrupted",
 					s.weather.ProfileLabel,
 				)
-				return
+				return true
 			}
 			s.pendingAutoReason = ""
 
@@ -376,7 +398,7 @@ func (s *AppState) tick() {
 				s.weather.ProfileLabel, s.weather.TemperatureF, lat, lon)
 			// Hard cooldown between automatic console attempts so a loop is impossible.
 			if s.settings.LiveKeys && time.Since(s.lastAutoAttemptAt) < 8*time.Second {
-				return
+				return true
 			}
 			s.lastAutoAttemptAt = time.Now()
 			if s.dispatchBatch(summary, batch, false) {
@@ -397,6 +419,7 @@ func (s *AppState) tick() {
 			s.pendingAutoReason = ""
 		}
 	}
+	return true
 }
 
 func (s *AppState) TriggerTestProfile(category string) bool {
@@ -529,12 +552,16 @@ func (s *AppState) CheckUpdatesAsync(showPopupWhenIdle bool, manual bool) {
 }
 
 func (s *AppState) startLoop() {
+	// Adaptive polling loop: sleeps 3s while ATS is closed (near-zero idle CPU)
+	// and switches to responsive 1s ticks the moment ATS connects.
 	go func() {
-		s.tick()
-		ticker := time.NewTicker(1 * time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
-			s.tick()
+		for {
+			active := s.tick()
+			if active {
+				time.Sleep(1 * time.Second)
+			} else {
+				time.Sleep(3 * time.Second)
+			}
 		}
 	}()
 
@@ -587,6 +614,7 @@ func main() {
 
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		app.mu.Lock()
+		setupSt, autoStart := app.getSetupCachedLocked()
 		payload := map[string]any{
 			"version":           AppVersion,
 			"settings":          app.settings,
@@ -596,8 +624,8 @@ func main() {
 			"truckSpeedMph":     app.truckSpeedMph,
 			"truckMoving":       app.truckMoving,
 			"weather":           app.weather,
-			"setup":             CheckATSSetup(),
-			"autoStart":         IsAutoStartEnabled(),
+			"setup":             setupSt,
+			"autoStart":         autoStart,
 			"update":            app.updateInfo,
 			"pendingCommands":   app.pendingManual,
 			"pendingAutoReason": app.pendingAutoReason,
@@ -723,6 +751,7 @@ func main() {
 			return
 		}
 		app.mu.Lock()
+		app.invalidateSetupCacheLocked()
 		app.addLog("Enabled g_developer and g_console in ATS config.cfg (backup saved as config.cfg.bak).")
 		app.mu.Unlock()
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -735,6 +764,7 @@ func main() {
 			return
 		}
 		app.mu.Lock()
+		app.invalidateSetupCacheLocked()
 		app.addLog("Installed telemetry plugin into ATS plugins folder!")
 		app.mu.Unlock()
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -763,7 +793,8 @@ func main() {
 			return
 		}
 		app.mu.Lock()
-		app.addLog(fmt.Sprintf("Installed/updated companion mod at %s (Day %d of year, boosted storms).",
+		app.invalidateSetupCacheLocked()
+		app.addLog(fmt.Sprintf("Installed/updated companion mod at %s (Day %d of year, Convoy-optional, boosted storms).",
 			dst, time.Now().YearDay()))
 		app.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "path": dst})
@@ -788,6 +819,7 @@ func main() {
 			return
 		}
 		app.mu.Lock()
+		app.invalidateSetupCacheLocked()
 		if req.Enable {
 			app.addLog("Enabled Start with Windows — app will wait silently in tray until ATS launches!")
 		} else {
