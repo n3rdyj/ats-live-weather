@@ -29,6 +29,8 @@ var (
 	procAttachThreadInput   = user32.NewProc("AttachThreadInput")
 	procGetCurrentThreadID  = kernel32Thread.NewProc("GetCurrentThreadId")
 	procSendInput           = user32.NewProc("SendInput")
+	procGetKeyState         = user32.NewProc("GetKeyState")
+	procGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
 )
 
 const (
@@ -38,6 +40,8 @@ const (
 	swRestore         = 9
 
 	vkShift    = 0x10
+	vkControl  = 0x11
+	vkCapital  = 0x14 // Caps Lock
 	scanShift  = 0x2A
 	vkGrave    = 0xC0
 	scanGrave  = 0x29
@@ -247,13 +251,39 @@ func tapHWKey(vk, scan uint16) {
 	time.Sleep(25 * time.Millisecond)
 }
 
+func isCapsLockOn() bool {
+	state, _, _ := procGetKeyState.Call(uintptr(vkCapital))
+	return (state & 0x0001) != 0
+}
+
+// waitForModifiersReleased waits briefly so Ctrl/Shift from a global hotkey (Ctrl+Shift+S/T)
+// are released before we type into ATS's case-sensitive developer console.
+func waitForModifiersReleased(timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		sh, _, _ := procGetAsyncKeyState.Call(uintptr(vkShift))
+		ct, _, _ := procGetAsyncKeyState.Call(uintptr(vkControl))
+		if (sh&0x8000) == 0 && (ct&0x8000) == 0 {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 func typeCommandHardware(cmd string) {
+	// If Caps Lock is currently ON, holding Shift on letters a-z produces guaranteed lowercase
+	// without touching or toggling the user's Caps Lock keybind/LED!
+	capsOn := isCapsLockOn()
 	for _, r := range strings.ToLower(cmd) {
 		km, ok := asciiKeyMap[r]
 		if !ok {
 			continue
 		}
-		if km.shift {
+		needShift := km.shift
+		if r >= 'a' && r <= 'z' && capsOn {
+			needShift = !needShift
+		}
+		if needShift {
 			sendHWKey(vkShift, scanShift, false)
 			time.Sleep(24 * time.Millisecond)
 		}
@@ -261,7 +291,7 @@ func typeCommandHardware(cmd string) {
 		time.Sleep(24 * time.Millisecond)
 		sendHWKey(km.vk, km.scan, true)
 		time.Sleep(24 * time.Millisecond)
-		if km.shift {
+		if needShift {
 			sendHWKey(vkShift, scanShift, true)
 			time.Sleep(24 * time.Millisecond)
 		}
@@ -269,14 +299,12 @@ func typeCommandHardware(cmd string) {
 }
 
 // waitForTimeJumpAndLiveFrames waits for ATS to finish processing g_set_time
-// (waiting for gameTimeMinutes to update, then giving ATS a full 3.5s settle window
-// for economy simulation, AI traffic respawn, lighting LUT rebuild, and autosave)
-// so the closing ` key is never swallowed during the time-jump transition.
+// before sending the closing ` key.
 func waitForTimeJumpAndLiveFrames(preGameTime uint32, maxWait time.Duration) {
 	deadline := time.Now().Add(maxWait)
 
 	// Minimum initial settle so ATS has received Enter and started executing the script.
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(350 * time.Millisecond)
 
 	for time.Now().Before(deadline) {
 		f := ReadLiveSCSTelemetry()
@@ -284,15 +312,13 @@ func waitForTimeJumpAndLiveFrames(preGameTime uint32, maxWait time.Duration) {
 			return
 		}
 		if f.GameTimeMinutes != preGameTime {
-			// g_set_time applied! Wait 3.5s for ATS to finish rebuilding lighting,
-			// traffic, hired-driver economy, and any autosave before pressing `.
-			time.Sleep(3500 * time.Millisecond)
+			// g_set_time applied! Wait 1.8s for lighting/traffic/autosave to finish.
+			time.Sleep(1800 * time.Millisecond)
 			return
 		}
 		time.Sleep(60 * time.Millisecond)
 	}
-	// Fallback if game time was already identical to target minute.
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(800 * time.Millisecond)
 }
 
 // SendATSConsoleBatch executes cmds via `exec /home/ats_lw.cfg` using a strict mutex
@@ -328,11 +354,14 @@ func SendATSConsoleBatch(summary string, cmds []string, autoFocus bool, heavyTex
 		return errors.New("ATS is currently paused")
 	}
 
+	// Wait briefly if Ctrl or Shift is still held from a global hotkey (Ctrl+Shift+S/T).
+	waitForModifiersReleased(500 * time.Millisecond)
+
 	// Step 4: ONE clean KEYEVENTF_SCANCODE ` tap to OPEN the console.
 	tapHWKey(vkGrave, scanGrave)
 	time.Sleep(240 * time.Millisecond)
 
-	// Step 5: Type `exec /home/ats_lw.cfg` + Enter.
+	// Step 5: Type `exec /home/ats_lw.cfg` + Enter (Caps-Lock safe!).
 	typeCommandHardware(atsExecConsoleCommand)
 	time.Sleep(90 * time.Millisecond)
 	tapHWKey(vkReturn, scanReturn)
@@ -351,9 +380,7 @@ func SendATSConsoleBatch(summary string, cmds []string, autoFocus bool, heavyTex
 	}
 
 	if hasTime {
-		// Telemetry-synced wait: wait until gameTimeMinutes actually jumps AND renderTime
-		// ticks across fresh frames (up to 6s) instead of guessing a fixed sleep duration!
-		waitForTimeJumpAndLiveFrames(preFrame.GameTimeMinutes, 6*time.Second)
+		waitForTimeJumpAndLiveFrames(preFrame.GameTimeMinutes, 3*time.Second)
 	} else {
 		settleDelay := 450 * time.Millisecond
 		if heavyTextureDelay && hasSkyboxOrWeather {
