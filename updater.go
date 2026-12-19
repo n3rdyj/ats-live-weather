@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	AppVersion             = "v2.5"
+	AppVersion             = "v2.5.1"
 	GitHubRepoOwner        = "n3rdyj"
 	GitHubRepoName         = "ats-live-weather"
 	GitHubLatestReleaseAPI = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest"

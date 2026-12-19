@@ -28,13 +28,15 @@ type nwsPointsResp struct {
 	} `json:"properties"`
 }
 
+type nwsStationFeature struct {
+	Properties struct {
+		StationIdentifier string `json:"stationIdentifier"`
+		Name              string `json:"name"`
+	} `json:"properties"`
+}
+
 type nwsStationsResp struct {
-	Features []struct {
-		Properties struct {
-			StationIdentifier string `json:"stationIdentifier"`
-			Name              string `json:"name"`
-		} `json:"properties"`
-	} `json:"features"`
+	Features []nwsStationFeature `json:"features"`
 }
 
 type nwsQuantity struct {
@@ -54,14 +56,28 @@ type nwsCloudLayer struct {
 
 type nwsObservationResp struct {
 	Properties struct {
-		TextDescription  string              `json:"textDescription"`
-		PresentWeather   []nwsPresentWeather `json:"presentWeather"`
-		Temperature      nwsQuantity         `json:"temperature"`
-		WindSpeed        nwsQuantity         `json:"windSpeed"`
-		Visibility       nwsQuantity         `json:"visibility"`
-		PrecipLastHour   nwsQuantity         `json:"precipitationLastHour"`
-		CloudLayers      []nwsCloudLayer     `json:"cloudLayers"`
+		Timestamp       string              `json:"timestamp"`
+		RawMessage      string              `json:"rawMessage"`
+		TextDescription string              `json:"textDescription"`
+		PresentWeather  []nwsPresentWeather `json:"presentWeather"`
+		Temperature     nwsQuantity         `json:"temperature"`
+		WindSpeed       nwsQuantity         `json:"windSpeed"`
+		Visibility      nwsQuantity         `json:"visibility"`
+		PrecipLastHour  nwsQuantity         `json:"precipitationLastHour"`
+		CloudLayers     []nwsCloudLayer     `json:"cloudLayers"`
 	} `json:"properties"`
+}
+
+type metarSignals struct {
+	HasSkyOrWeather bool
+	HasThunder      bool
+	HasHeavy        bool
+	HasSnow         bool
+	HasRain         bool
+	HasFog          bool
+	CloudCoverPct   float64
+	HasCloudReport  bool
+	FallbackDesc    string
 }
 
 func nwsGetJSON(url string, dst any) error {
@@ -84,7 +100,255 @@ func nwsGetJSON(url string, dst any) error {
 	return json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(dst)
 }
 
-func cloudCoverFromNWSLayers(layers []nwsCloudLayer, textDesc string) float64 {
+// isUSICAOAirport returns true for standard 4-character US FAA/NWS ICAO airport METAR stations
+// (Kxxx continental US, PAxx Alaska, PHxx Hawaii), filtering out 5-character mountaintop RAWS,
+// SNOTEL, hydro gauges, and CWOP backyard sensors that lack sky/precipitation instruments.
+func isUSICAOAirport(id string) bool {
+	id = strings.ToUpper(strings.TrimSpace(id))
+	if len(id) != 4 {
+		return false
+	}
+	if id[0] != 'K' && !strings.HasPrefix(id, "PA") && !strings.HasPrefix(id, "PH") {
+		return false
+	}
+	letters := 0
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if c >= 'A' && c <= 'Z' {
+			letters++
+		} else if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return letters >= 2
+}
+
+// parseMETARSignals extracts live precipitation, fog, and sky-cover tokens from a raw METAR
+// string (ignoring remarks after "RMK" so historical/sensor flags never cause false positives).
+func parseMETARSignals(raw string) metarSignals {
+	var sig metarSignals
+	raw = strings.ToUpper(strings.TrimSpace(raw))
+	if raw == "" {
+		return sig
+	}
+	if idx := strings.Index(raw, " RMK"); idx >= 0 {
+		raw = raw[:idx]
+	}
+
+	fields := strings.Fields(raw)
+	for i, tok := range fields {
+		// Skip header tokens: METAR/SPECI, station ID, timestamp (DDHHMMZ), AUTO/COR, wind (KT/MPS), visibility (SM), temp/dew, altimeter
+		if i == 0 && (tok == "METAR" || tok == "SPECI") {
+			continue
+		}
+		if strings.HasSuffix(tok, "Z") || strings.HasSuffix(tok, "KT") || strings.HasSuffix(tok, "MPS") ||
+			strings.HasSuffix(tok, "SM") || strings.HasPrefix(tok, "A2") || strings.HasPrefix(tok, "A3") ||
+			strings.HasPrefix(tok, "Q") || strings.Contains(tok, "/") || tok == "AUTO" || tok == "COR" {
+			continue
+		}
+		// Skip the 4-char station identifier at start of METAR
+		if i <= 1 && len(tok) == 4 && isUSICAOAirport(tok) {
+			continue
+		}
+
+		// Sky cover tokens
+		switch {
+		case strings.HasPrefix(tok, "OVC") || strings.HasPrefix(tok, "VV"):
+			sig.HasSkyOrWeather = true
+			sig.HasCloudReport = true
+			if 100 > sig.CloudCoverPct {
+				sig.CloudCoverPct = 100
+			}
+			continue
+		case strings.HasPrefix(tok, "BKN"):
+			sig.HasSkyOrWeather = true
+			sig.HasCloudReport = true
+			if 80 > sig.CloudCoverPct {
+				sig.CloudCoverPct = 80
+			}
+			continue
+		case strings.HasPrefix(tok, "SCT"):
+			sig.HasSkyOrWeather = true
+			sig.HasCloudReport = true
+			if 50 > sig.CloudCoverPct {
+				sig.CloudCoverPct = 50
+			}
+			continue
+		case strings.HasPrefix(tok, "FEW"):
+			sig.HasSkyOrWeather = true
+			sig.HasCloudReport = true
+			if 20 > sig.CloudCoverPct {
+				sig.CloudCoverPct = 20
+			}
+			continue
+		case tok == "CLR" || tok == "SKC" || tok == "NCD" || tok == "CAVOK":
+			sig.HasSkyOrWeather = true
+			sig.HasCloudReport = true
+			if 5 > sig.CloudCoverPct {
+				sig.CloudCoverPct = 5
+			}
+			continue
+		}
+
+		// Present weather tokens (e.g. -SN, +RA, TSRA, VCTS, FZRA, BR, FG, HZ, SHSN)
+		w := tok
+		isHeavy := false
+		isLight := false
+		if strings.HasPrefix(w, "+") {
+			isHeavy = true
+			w = w[1:]
+		} else if strings.HasPrefix(w, "-") {
+			isLight = true
+			w = w[1:]
+		} else if strings.HasPrefix(w, "VC") {
+			w = w[2:]
+		}
+
+		if w == "" || len(w) > 8 {
+			continue
+		}
+		// Strip valid METAR descriptors
+		hasTS := false
+		hasFZ := false
+		for len(w) >= 2 {
+			prefix := w[:2]
+			switch prefix {
+			case "TS":
+				hasTS = true
+				w = w[2:]
+			case "FZ":
+				hasFZ = true
+				w = w[2:]
+			case "MI", "PR", "BC", "DR", "BL", "SH":
+				w = w[2:]
+			default:
+				goto checkPhenomena
+			}
+		}
+
+	checkPhenomena:
+		if hasTS {
+			sig.HasThunder = true
+			sig.HasSkyOrWeather = true
+			if sig.FallbackDesc == "" {
+				sig.FallbackDesc = "Thunderstorm"
+			}
+		}
+		// Remaining weather phenomena are 2-letter METAR codes concatenated (e.g. SN, RA, RASN, BR, FG)
+		if len(w) == 0 || len(w)%2 != 0 {
+			continue
+		}
+		matched := false
+		for j := 0; j < len(w); j += 2 {
+			code := w[j : j+2]
+			switch code {
+			case "SN", "SG", "PL", "IC":
+				sig.HasSnow = true
+				matched = true
+				if isHeavy {
+					sig.HasHeavy = true
+					sig.FallbackDesc = "Heavy Snow"
+				} else if isLight && sig.FallbackDesc == "" {
+					sig.FallbackDesc = "Light Snow"
+				} else if sig.FallbackDesc == "" {
+					sig.FallbackDesc = "Snow"
+				}
+			case "GR", "GS":
+				sig.HasHeavy = true
+				sig.HasRain = true
+				matched = true
+				sig.FallbackDesc = "Hail"
+			case "RA", "DZ":
+				if hasFZ {
+					sig.HasSnow = true
+					sig.FallbackDesc = "Freezing Rain"
+				} else {
+					sig.HasRain = true
+					if isHeavy {
+						sig.HasHeavy = true
+						sig.FallbackDesc = "Heavy Rain"
+					} else if isLight && sig.FallbackDesc == "" {
+						sig.FallbackDesc = "Light Rain"
+					} else if sig.FallbackDesc == "" {
+						sig.FallbackDesc = "Rain"
+					}
+				}
+				matched = true
+			case "SQ":
+				sig.HasHeavy = true
+				matched = true
+			case "FG", "BR", "HZ", "FU", "DU", "SA":
+				sig.HasFog = true
+				matched = true
+				if sig.FallbackDesc == "" {
+					if code == "FG" {
+						sig.FallbackDesc = "Fog"
+					} else if code == "BR" {
+						sig.FallbackDesc = "Mist"
+					} else {
+						sig.FallbackDesc = "Haze"
+					}
+				}
+			case "UP":
+				// Automated station detected unknown precipitation
+				sig.HasRain = true
+				matched = true
+				if sig.FallbackDesc == "" {
+					sig.FallbackDesc = "Precipitation"
+				}
+			}
+		}
+		if matched {
+			sig.HasSkyOrWeather = true
+		}
+	}
+
+	return sig
+}
+
+func hasSkyOrWeatherData(obs *nwsObservationResp) bool {
+	if strings.TrimSpace(obs.Properties.TextDescription) != "" {
+		return true
+	}
+	if len(obs.Properties.CloudLayers) > 0 || len(obs.Properties.PresentWeather) > 0 {
+		return true
+	}
+	return parseMETARSignals(obs.Properties.RawMessage).HasSkyOrWeather
+}
+
+func isFreshObservation(ts string, now time.Time, maxAge time.Duration) bool {
+	ts = strings.TrimSpace(ts)
+	if ts == "" {
+		return true
+	}
+	parsed, err := time.Parse(time.RFC3339, ts)
+	if err != nil {
+		parsed, err = time.Parse(time.RFC3339Nano, ts)
+		if err != nil {
+			return true
+		}
+	}
+	age := now.Sub(parsed)
+	return age <= maxAge && age >= -30*time.Minute
+}
+
+func tempToCelsius(q nwsQuantity) (float64, bool) {
+	if q.Value == nil {
+		return 0, false
+	}
+	v := *q.Value
+	u := strings.ToLower(q.UnitCode)
+	switch {
+	case strings.Contains(u, "degf"):
+		return (v - 32.0) * 5.0 / 9.0, true
+	case strings.HasSuffix(u, ":k") || strings.Contains(u, "kelvin"):
+		return v - 273.15, true
+	default:
+		return v, true
+	}
+}
+
+func cloudCoverFromNWSLayers(layers []nwsCloudLayer, textDesc string, rawMETAR string) float64 {
 	best := 0.0
 	for _, l := range layers {
 		var pct float64
@@ -107,6 +371,10 @@ func cloudCoverFromNWSLayers(layers []nwsCloudLayer, textDesc string) float64 {
 	if best > 0 {
 		return best
 	}
+	sig := parseMETARSignals(rawMETAR)
+	if sig.HasCloudReport {
+		return sig.CloudCoverPct
+	}
 	lower := strings.ToLower(textDesc)
 	switch {
 	case strings.Contains(lower, "overcast"), strings.Contains(lower, "storm"), strings.Contains(lower, "rain"), strings.Contains(lower, "snow"):
@@ -123,12 +391,13 @@ func cloudCoverFromNWSLayers(layers []nwsCloudLayer, textDesc string) float64 {
 }
 
 // ClassifyNWSCondition maps live NOAA airport observation text, presentWeather METAR tags,
-// visibility, and cloud layers into one of our 6 ATS weather profiles.
+// raw METAR fallback, visibility, and cloud layers into one of our 6 ATS weather profiles.
 func ClassifyNWSCondition(
 	textDesc string,
 	present []nwsPresentWeather,
 	cloudLayers []nwsCloudLayer,
 	visibilityM *float64,
+	rawMETAR string,
 	isDay bool,
 	profiles map[string]WeatherProfileRule,
 ) (desc, category, icon string, atsWeatherIdx, atsSkyboxIdx int) {
@@ -149,7 +418,7 @@ func ClassifyNWSCondition(
 	for _, pw := range present {
 		w := strings.ToLower(pw.Weather)
 		inten := strings.ToLower(pw.Intensity)
-		if strings.Contains(w, "thunder") || strings.Contains(pw.Modifier, "thunder") {
+		if strings.Contains(w, "thunder") || strings.Contains(strings.ToLower(pw.Modifier), "thunder") {
 			hasThunder = true
 		}
 		if inten == "heavy" || strings.Contains(w, "hail") || strings.Contains(w, "squall") {
@@ -164,6 +433,24 @@ func ClassifyNWSCondition(
 		if strings.Contains(w, "fog") || strings.Contains(w, "mist") || strings.Contains(w, "haze") || strings.Contains(w, "smoke") {
 			hasFog = true
 		}
+	}
+
+	// Also merge raw METAR signals so MADIS JSON lag never hides real snow/rain/overcast.
+	metar := parseMETARSignals(rawMETAR)
+	if metar.HasThunder {
+		hasThunder = true
+	}
+	if metar.HasHeavy {
+		hasHeavy = true
+	}
+	if metar.HasSnow {
+		hasSnow = true
+	}
+	if metar.HasRain {
+		hasRain = true
+	}
+	if metar.HasFog {
+		hasFog = true
 	}
 
 	lowVis := visibilityM != nil && *visibilityM > 0 && *visibilityM <= 2400
@@ -187,7 +474,7 @@ func ClassifyNWSCondition(
 		category = "fog"
 		icon = "🌫️"
 	default:
-		clouds := cloudCoverFromNWSLayers(cloudLayers, textDesc)
+		clouds := cloudCoverFromNWSLayers(cloudLayers, textDesc, rawMETAR)
 		switch {
 		case strings.Contains(lower, "overcast") || strings.Contains(lower, "mostly cloudy") || clouds >= 80:
 			category = "overcast"
@@ -207,7 +494,9 @@ func ClassifyNWSCondition(
 
 	desc = strings.TrimSpace(textDesc)
 	if desc == "" {
-		if hasSnow {
+		if metar.FallbackDesc != "" {
+			desc = metar.FallbackDesc
+		} else if hasSnow {
 			desc = "Light Snow"
 		} else if hasRain {
 			desc = "Rain"
@@ -225,7 +514,35 @@ func ClassifyNWSCondition(
 	return desc, category, icon, rule.WeatherIndex, rule.SkyboxIndex
 }
 
-// FetchNWSWeather pulls real-time observed US airport (METAR/ASOS) weather from NOAA api.weather.gov.
+func formatNWSLocationName(relCity, relState, stationID, stationName string) string {
+	relCity = strings.TrimSpace(relCity)
+	relState = strings.TrimSpace(relState)
+	stationID = strings.TrimSpace(stationID)
+	stationName = strings.TrimSpace(stationName)
+
+	// Prefer the reporting FAA airport's city name (e.g. "Sandpoint, Sandpoint Airport" -> "Sandpoint (KSZT)")
+	// so ATS's 1:20 map shift never displays an unrelated tiny town while pulling from the real city airport.
+	if idx := strings.Index(stationName, ","); idx > 0 {
+		airportCity := strings.TrimSpace(stationName[:idx])
+		if airportCity != "" && len(airportCity) <= 28 {
+			if strings.EqualFold(airportCity, relCity) && relState != "" {
+				return fmt.Sprintf("%s, %s (%s)", airportCity, relState, stationID)
+			}
+			return fmt.Sprintf("%s (%s)", airportCity, stationID)
+		}
+	}
+	if relCity != "" && relState != "" {
+		return fmt.Sprintf("%s, %s (%s)", relCity, relState, stationID)
+	}
+	if relCity != "" {
+		return fmt.Sprintf("%s (%s)", relCity, stationID)
+	}
+	return stationID
+}
+
+// FetchNWSWeather pulls real-time observed US FAA/NWS airport (METAR/ASOS) weather from api.weather.gov.
+// It prioritizes real 4-letter US ICAO airport stations with fresh timestamps and complete sky/weather
+// instrumentation, skipping high-elevation RAWS/backcountry thermometers that lack sky sensors.
 func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (*WeatherReport, error) {
 	var pts nwsPointsResp
 	if err := nwsGetJSON(fmt.Sprintf(nwsPointsURL, lat, lon), &pts); err != nil {
@@ -236,44 +553,75 @@ func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (
 	}
 
 	var stations nwsStationsResp
-	if err := nwsGetJSON(pts.Properties.ObservationStations+"?limit=4", &stations); err != nil {
+	if err := nwsGetJSON(pts.Properties.ObservationStations+"?limit=25", &stations); err != nil {
 		return nil, err
 	}
 	if len(stations.Features) == 0 {
 		return nil, fmt.Errorf("empty NWS station list")
 	}
 
-	// Try the top 3 nearest airport stations until we get a valid live temperature reading.
-	var obs nwsObservationResp
-	var chosenID string
-	var chosenTempC float64
-	gotObs := false
-
-	maxTry := len(stations.Features)
-	if maxTry > 3 {
-		maxTry = 3
-	}
-	for i := 0; i < maxTry; i++ {
-		id := stations.Features[i].Properties.StationIdentifier
+	// Split candidates into Tier 1 (real 4-letter US ICAO FAA airports like KSZT, KCOE, KGEG)
+	// and Tier 2 (other NWS stations), preserving nearest-first distance order in each tier.
+	var tier1, tier2 []nwsStationFeature
+	for _, feat := range stations.Features {
+		id := strings.TrimSpace(feat.Properties.StationIdentifier)
 		if id == "" {
 			continue
 		}
-		var candidate nwsObservationResp
-		obsURL := fmt.Sprintf("https://api.weather.gov/stations/%s/observations/latest", id)
-		if err := nwsGetJSON(obsURL, &candidate); err != nil {
-			continue
+		if isUSICAOAirport(id) {
+			if len(tier1) < 6 {
+				tier1 = append(tier1, feat)
+			}
+		} else {
+			if len(tier2) < 3 {
+				tier2 = append(tier2, feat)
+			}
 		}
-		if candidate.Properties.Temperature.Value == nil {
-			continue
-		}
-		obs = candidate
-		chosenID = id
-		chosenTempC = *candidate.Properties.Temperature.Value
-		gotObs = true
-		break
 	}
+
+	nowUTC := time.Now().UTC()
+	var obs nwsObservationResp
+	var chosenID string
+	var chosenName string
+	var chosenTempC float64
+	gotObs := false
+
+	tryList := func(list []nwsStationFeature, maxAge time.Duration) bool {
+		for _, feat := range list {
+			id := strings.TrimSpace(feat.Properties.StationIdentifier)
+			var candidate nwsObservationResp
+			obsURL := fmt.Sprintf("https://api.weather.gov/stations/%s/observations/latest", id)
+			if err := nwsGetJSON(obsURL, &candidate); err != nil {
+				continue
+			}
+			tempC, hasTemp := tempToCelsius(candidate.Properties.Temperature)
+			if !hasTemp {
+				continue
+			}
+			if !isFreshObservation(candidate.Properties.Timestamp, nowUTC, maxAge) {
+				continue
+			}
+			if !hasSkyOrWeatherData(&candidate) {
+				// Reject temperature-only mountaintop RAWS/CWOP sensors that have no sky/rain sensor!
+				continue
+			}
+			obs = candidate
+			chosenID = id
+			chosenName = strings.TrimSpace(feat.Properties.Name)
+			chosenTempC = tempC
+			return true
+		}
+		return false
+	}
+
+	if tryList(tier1, 3*time.Hour) {
+		gotObs = true
+	} else if tryList(tier2, 4*time.Hour) {
+		gotObs = true
+	}
+
 	if !gotObs {
-		return nil, fmt.Errorf("nearby NWS stations had no current temperature reading")
+		return nil, fmt.Errorf("no fresh NWS airport station with live sky/weather data nearby")
 	}
 
 	// Resolve exact real-world local timezone & DST using embedded IANA tzdata.
@@ -294,6 +642,7 @@ func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (
 		obs.Properties.PresentWeather,
 		obs.Properties.CloudLayers,
 		obs.Properties.Visibility.Value,
+		obs.Properties.RawMessage,
 		isDay,
 		profiles,
 	)
@@ -320,22 +669,21 @@ func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (
 		}
 	}
 
-	city := strings.TrimSpace(pts.Properties.RelativeLocation.Properties.City)
-	state := strings.TrimSpace(pts.Properties.RelativeLocation.Properties.State)
-	locName := chosenID
-	if city != "" && state != "" {
-		locName = fmt.Sprintf("%s, %s (%s)", city, state, chosenID)
-	} else if city != "" {
-		locName = fmt.Sprintf("%s (%s)", city, chosenID)
-	}
+	locName := formatNWSLocationName(
+		pts.Properties.RelativeLocation.Properties.City,
+		pts.Properties.RelativeLocation.Properties.State,
+		chosenID,
+		chosenName,
+	)
 
-	clouds := cloudCoverFromNWSLayers(obs.Properties.CloudLayers, desc)
+	clouds := cloudCoverFromNWSLayers(obs.Properties.CloudLayers, desc, obs.Properties.RawMessage)
 
 	return &WeatherReport{
 		Latitude:         lat,
 		Longitude:        lon,
 		LocationName:     locName,
 		StationID:        chosenID,
+		StationName:      chosenName,
 		Source:           "NOAA NWS",
 		Description:      desc,
 		Category:         cat,

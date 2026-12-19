@@ -34,6 +34,7 @@ type WeatherReport struct {
 	Longitude        float64   `json:"longitude"`
 	LocationName     string    `json:"locationName,omitempty"`
 	StationID        string    `json:"stationId,omitempty"`
+	StationName      string    `json:"stationName,omitempty"`
 	Source           string    `json:"source,omitempty"`
 	WMOCode          int       `json:"wmoCode"`
 	Description      string    `json:"description"`

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -661,7 +662,11 @@ func (o *desktopOverlay) paint() {
 		if wRep.LocationName != "" {
 			locText = wRep.LocationName
 		}
-		subLine = fmt.Sprintf("%s  |  %s  |  %s", locText, wRep.LocalTimeStr, jobTag)
+		shortTime := wRep.LocalTimeStr
+		if idx := strings.Index(shortTime, " ("); idx > 0 {
+			shortTime = shortTime[:idx]
+		}
+		subLine = fmt.Sprintf("%s  |  %s  |  %s", locText, shortTime, jobTag)
 		if !liveKeys {
 			subLine += "  |  Dry-Run"
 		}

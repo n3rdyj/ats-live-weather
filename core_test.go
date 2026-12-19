@@ -236,33 +236,94 @@ func TestClassifyNWSCondition(t *testing.T) {
 	profiles := DefaultWeatherProfiles()
 
 	// Light snow flurries (e.g., Sandpoint, ID KSZT) must trigger precipitation (rain profile -> weather 1)!
-	_, cat, _, w, _ := ClassifyNWSCondition("Light Snow Flurries", nil, nil, nil, true, profiles)
+	_, cat, _, w, _ := ClassifyNWSCondition("Light Snow Flurries", nil, nil, nil, "", true, profiles)
 	if cat != "rain" || w != 1 {
 		t.Fatalf("expected snow flurries to trigger precipitation, got cat=%s w=%d", cat, w)
 	}
 
 	// PresentWeather METAR tag with snow even when textDescription is generic
-	_, cat, _, w, _ = ClassifyNWSCondition("Overcast", []nwsPresentWeather{{Intensity: "light", Weather: "snow"}}, nil, nil, true, profiles)
+	_, cat, _, w, _ = ClassifyNWSCondition("Overcast", []nwsPresentWeather{{Intensity: "light", Weather: "snow"}}, nil, nil, "", true, profiles)
 	if cat != "rain" || w != 1 {
 		t.Fatalf("expected METAR snow presentWeather to trigger precipitation, got cat=%s w=%d", cat, w)
 	}
 
+	// Raw METAR fallback when NWS JSON textDescription & cloudLayers are blank during MADIS lag!
+	desc, cat, _, w, _ := ClassifyNWSCondition("", nil, nil, nil, "KSZT 192055Z AUTO 18007KT 4SM -SN BR OVC012 02/01 A2978 RMK AO2", true, profiles)
+	if cat != "rain" || w != 1 || desc != "Light Snow" {
+		t.Fatalf("expected raw METAR -SN to trigger precipitation (Light Snow), got desc=%q cat=%s w=%d", desc, cat, w)
+	}
+
+	// Raw METAR remarks (RMK) must NOT trigger false rain/thunder (e.g. RAB15 = rain began 15m ago, TSNO = no thunder sensor)
+	_, cat, _, w, sky := ClassifyNWSCondition("", nil, nil, nil, "KSZT 192055Z AUTO 23005KT 10SM OVC023 05/02 A2992 RMK AO2 TSNO RAB15", true, profiles)
+	if cat != "overcast" || w != 0 || sky != 2 {
+		t.Fatalf("expected OVC023 ignoring RMK to classify as overcast, got cat=%s w=%d sky=%d", cat, w, sky)
+	}
+
 	// Heavy thunderstorm -> storm profile (weather 1, skybox 3)
-	_, cat, _, w, sky := ClassifyNWSCondition("Thunderstorm Heavy Rain", nil, nil, nil, true, profiles)
+	_, cat, _, w, sky = ClassifyNWSCondition("Thunderstorm Heavy Rain", nil, nil, nil, "", true, profiles)
 	if cat != "storm" || w != 1 || sky != 3 {
 		t.Fatalf("expected storm profile, got cat=%s w=%d sky=%d", cat, w, sky)
 	}
 
 	// Low visibility fog
 	vis := 1200.0
-	_, cat, _, w, sky = ClassifyNWSCondition("Mist", nil, nil, &vis, true, profiles)
+	_, cat, _, w, sky = ClassifyNWSCondition("Mist", nil, nil, &vis, "", true, profiles)
 	if cat != "fog" || w != 0 || sky != 3 {
 		t.Fatalf("expected fog profile, got cat=%s w=%d sky=%d", cat, w, sky)
 	}
 
 	// Fair / clear
-	_, cat, _, w, sky = ClassifyNWSCondition("Fair", nil, []nwsCloudLayer{{Amount: "CLR"}}, nil, true, profiles)
+	_, cat, _, w, sky = ClassifyNWSCondition("Fair", nil, []nwsCloudLayer{{Amount: "CLR"}}, nil, "", true, profiles)
 	if cat != "clear" || w != 0 || sky != 1 {
 		t.Fatalf("expected clear profile, got cat=%s w=%d sky=%d", cat, w, sky)
+	}
+}
+
+func TestNWSStationFilteringAndLocation(t *testing.T) {
+	// Real 4-letter US ICAO airports must pass
+	for _, id := range []string{"KSZT", "KCOE", "KGEG", "PANC", "PHNL"} {
+		if !isUSICAOAirport(id) {
+			t.Fatalf("expected %s to be recognized as a US ICAO airport", id)
+		}
+	}
+	// 5-char RAWS/hydro/CWOP mountain sensors must be filtered out of Tier 1
+	for _, id := range []string{"PRSI1", "SCBI1", "BMTI1", "E1234", "FW4921", "65S", "S66"} {
+		if isUSICAOAirport(id) {
+			t.Fatalf("expected non-ICAO station %s to NOT be Tier-1 airport", id)
+		}
+	}
+
+	// Temperature-only mountain sensor (no textDescription, no cloudLayers, no presentWeather, no rawMessage) must be rejected!
+	var tempOnly nwsObservationResp
+	tVal := -4.4
+	tempOnly.Properties.Temperature = nwsQuantity{UnitCode: "wmoUnit:degC", Value: &tVal}
+	if hasSkyOrWeatherData(&tempOnly) {
+		t.Fatal("expected temperature-only sensor without sky/weather data to be rejected")
+	}
+
+	// Airport with raw METAR CLR IS accepted
+	var clearAirport nwsObservationResp
+	clearAirport.Properties.RawMessage = "KSZT 192055Z AUTO 00000KT 10SM CLR 03/01 A3002"
+	if !hasSkyOrWeatherData(&clearAirport) {
+		t.Fatal("expected airport with METAR CLR to be accepted")
+	}
+
+	// Stale observation (>3h old) must be rejected
+	now := time.Date(2026, 12, 19, 21, 30, 0, 0, time.UTC)
+	if isFreshObservation("2026-12-19T15:00:00+00:00", now, 3*time.Hour) {
+		t.Fatal("expected 6.5h old observation to be rejected as stale")
+	}
+	if !isFreshObservation("2026-12-19T20:55:00+00:00", now, 3*time.Hour) {
+		t.Fatal("expected 35m old observation to be fresh")
+	}
+
+	// Location name uses reporting airport's city cleanly
+	loc := formatNWSLocationName("Coolin", "ID", "KSZT", "Sandpoint, Sandpoint Airport")
+	if loc != "Sandpoint (KSZT)" {
+		t.Fatalf("unexpected location name: %q", loc)
+	}
+	locSame := formatNWSLocationName("Sandpoint", "ID", "KSZT", "Sandpoint, Sandpoint Airport")
+	if locSame != "Sandpoint, ID (KSZT)" {
+		t.Fatalf("unexpected same-city location name: %q", locSame)
 	}
 }
