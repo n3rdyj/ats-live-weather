@@ -32,6 +32,9 @@ func DefaultWeatherProfiles() map[string]WeatherProfileRule {
 type WeatherReport struct {
 	Latitude         float64   `json:"latitude"`
 	Longitude        float64   `json:"longitude"`
+	LocationName     string    `json:"locationName,omitempty"`
+	StationID        string    `json:"stationId,omitempty"`
+	Source           string    `json:"source,omitempty"`
 	WMOCode          int       `json:"wmoCode"`
 	Description      string    `json:"description"`
 	Category         string    `json:"category"` // clear | cloudy | overcast | fog | rain | storm
@@ -230,6 +233,7 @@ func FetchOpenMeteo(lat, lon float64, profiles map[string]WeatherProfileRule) (*
 	return &WeatherReport{
 		Latitude:         lat,
 		Longitude:        lon,
+		Source:           "Open-Meteo",
 		WMOCode:          data.Current.WeatherCode,
 		Description:      desc,
 		Category:         cat,
@@ -298,6 +302,7 @@ func OfflineSampleWeather(lat, lon float64, profiles map[string]WeatherProfileRu
 	return &WeatherReport{
 		Latitude:         lat,
 		Longitude:        lon,
+		Source:           "Offline Sample",
 		WMOCode:          wmo,
 		Description:      desc + " (Offline Sample)",
 		Category:         cat,

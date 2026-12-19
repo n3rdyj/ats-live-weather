@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.4.1</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.5</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -574,7 +574,7 @@ async function refresh() {
       activeCat = w.category;
       document.getElementById('wIcon').textContent = w.icon || '🌤️';
       document.getElementById('wTemp').textContent = `${w.temperatureF.toFixed(1)}°F (${w.temperatureC.toFixed(1)}°C)`;
-      document.getElementById('wDesc').textContent = w.description;
+      document.getElementById('wDesc').textContent = w.source ? `${w.description} • ${w.source}` : w.description;
       document.getElementById('wAts').textContent = `${w.profileLabel} (W:${w.atsWeatherIndex} / Sky:${w.atsSkyboxIndex})`;
       document.getElementById('wWind').textContent = `${w.windSpeedMph.toFixed(0)} mph / ${w.cloudCoverPct.toFixed(0)}% clouds`;
       document.getElementById('wPrecip').textContent = `${w.precipitationMm.toFixed(1)} mm`;
@@ -584,8 +584,9 @@ async function refresh() {
     }
 
     if (st.telemetry.connected) {
-      const lbl = st.telemetry.label ? ` — ${st.telemetry.label}` : '';
-      document.getElementById('gpsText').textContent = `${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}${lbl}`;
+      const place = (st.weather && st.weather.locationName) ? st.weather.locationName : (st.telemetry.label || '');
+      const lbl = place ? `${place} — ` : '';
+      document.getElementById('gpsText').textContent = `${lbl}${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}`;
       document.getElementById('atsTime').textContent = fmtAtsClock(st.telemetry.gameTimeMinutes);
       document.getElementById('jobStatus').textContent = st.telemetry.onJob
         ? '📦 On Delivery (Time Locked)'

@@ -231,3 +231,38 @@ func TestVersionComparisonAndNotes(t *testing.T) {
 		t.Fatalf("markdown not cleaned properly: %q", cleaned)
 	}
 }
+
+func TestClassifyNWSCondition(t *testing.T) {
+	profiles := DefaultWeatherProfiles()
+
+	// Light snow flurries (e.g., Sandpoint, ID KSZT) must trigger precipitation (rain profile -> weather 1)!
+	_, cat, _, w, _ := ClassifyNWSCondition("Light Snow Flurries", nil, nil, nil, true, profiles)
+	if cat != "rain" || w != 1 {
+		t.Fatalf("expected snow flurries to trigger precipitation, got cat=%s w=%d", cat, w)
+	}
+
+	// PresentWeather METAR tag with snow even when textDescription is generic
+	_, cat, _, w, _ = ClassifyNWSCondition("Overcast", []nwsPresentWeather{{Intensity: "light", Weather: "snow"}}, nil, nil, true, profiles)
+	if cat != "rain" || w != 1 {
+		t.Fatalf("expected METAR snow presentWeather to trigger precipitation, got cat=%s w=%d", cat, w)
+	}
+
+	// Heavy thunderstorm -> storm profile (weather 1, skybox 3)
+	_, cat, _, w, sky := ClassifyNWSCondition("Thunderstorm Heavy Rain", nil, nil, nil, true, profiles)
+	if cat != "storm" || w != 1 || sky != 3 {
+		t.Fatalf("expected storm profile, got cat=%s w=%d sky=%d", cat, w, sky)
+	}
+
+	// Low visibility fog
+	vis := 1200.0
+	_, cat, _, w, sky = ClassifyNWSCondition("Mist", nil, nil, &vis, true, profiles)
+	if cat != "fog" || w != 0 || sky != 3 {
+		t.Fatalf("expected fog profile, got cat=%s w=%d sky=%d", cat, w, sky)
+	}
+
+	// Fair / clear
+	_, cat, _, w, sky = ClassifyNWSCondition("Fair", nil, []nwsCloudLayer{{Amount: "CLR"}}, nil, true, profiles)
+	if cat != "clear" || w != 0 || sky != 1 {
+		t.Fatalf("expected clear profile, got cat=%s w=%d sky=%d", cat, w, sky)
+	}
+}

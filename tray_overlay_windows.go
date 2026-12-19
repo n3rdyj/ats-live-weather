@@ -657,11 +657,14 @@ func (o *desktopOverlay) paint() {
 		if onJob {
 			jobTag = "On Delivery"
 		}
-		liveTag := "Dry-Run"
-		if liveKeys {
-			liveTag = "Live"
+		locText := fmt.Sprintf("%.2f, %.2f", lat, lon)
+		if wRep.LocationName != "" {
+			locText = wRep.LocationName
 		}
-		subLine = fmt.Sprintf("%s  |  %s  |  %s  |  %.2f, %.2f", wRep.LocalTimeStr, jobTag, liveTag, lat, lon)
+		subLine = fmt.Sprintf("%s  |  %s  |  %s", locText, wRep.LocalTimeStr, jobTag)
+		if !liveKeys {
+			subLine += "  |  Dry-Run"
+		}
 	}
 	if pendingAuto != "" {
 		subLine = "Queued: will apply when truck stops"
@@ -902,8 +905,8 @@ func (o *desktopOverlay) renderKey() string {
 	defer o.app.mu.Unlock()
 	wKey := "none"
 	if o.app.weather != nil {
-		wKey = fmt.Sprintf("%s|%.0f|%s|%s",
-			o.app.weather.Category, o.app.weather.TemperatureF,
+		wKey = fmt.Sprintf("%s|%s|%.0f|%s|%s",
+			o.app.weather.LocationName, o.app.weather.Category, o.app.weather.TemperatureF,
 			o.app.weather.Description, o.app.weather.LocalTimeStr)
 	}
 	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%v|%v|%s|%s|%s|%s|%.2f|%.2f",

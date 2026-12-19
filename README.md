@@ -1,4 +1,4 @@
-# ATS Live Weather v2.4.1
+# ATS Live Weather v2.5
 
 Real-time GPS weather, seasonal daylight, and smart time-of-day companion app for **American Truck Simulator**.
 
@@ -57,7 +57,7 @@ Designed for steering wheel, pedal, and H-pattern shifter rigs:
 - Any live weather change queues silently and applies the moment you stop at a red light, toll booth, weigh station, or truck stop (1-second stop detection).
 
 ### 6 Live Weather Profiles & Natural Rain Ramps
-Pulls live local weather from **Open-Meteo** (free, no API key) every ~30 km (~19 real-world miles) or 5 minutes as you drive across US states:
+Pulls **live US airport observations (METAR/ASOS)** directly from the official **NOAA National Weather Service (`api.weather.gov`)**—with automatic **Open-Meteo** fallback for Canada/Mexico or offline stations—every ~30 km (~19 real-world miles) or 5 minutes, displaying the real nearest **City, State & Airport Station** (e.g., `Sandpoint, ID (KSZT)`) right on your HUD:
 
 | Live Weather | ATS Weather | Default Skybox |
 |---|---|---|

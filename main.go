@@ -332,7 +332,7 @@ func (s *AppState) tick() bool {
 		if offlineMode {
 			rep = OfflineSampleWeather(lat, lon, profiles)
 		} else {
-			rep, err = FetchOpenMeteo(lat, lon, profiles)
+			rep, err = FetchLiveWeather(lat, lon, profiles)
 			if err != nil {
 				rep = OfflineSampleWeather(lat, lon, profiles)
 			}
@@ -347,11 +347,17 @@ func (s *AppState) tick() bool {
 		s.hasLastPos = true
 
 		locDesc := fmt.Sprintf("%.2f, %.2f", lat, lon)
-		if frame.Label != "" {
+		if rep.LocationName != "" {
+			locDesc = rep.LocationName
+		} else if frame.Label != "" {
 			locDesc = frame.Label
 		}
-		s.addLog(fmt.Sprintf("Weather at %s: %s [%s] (%.0f°F) — %s",
-			locDesc, rep.Description, rep.ProfileLabel, rep.TemperatureF, rep.LocalTimeStr))
+		srcTag := ""
+		if rep.Source != "" {
+			srcTag = " (" + rep.Source + ")"
+		}
+		s.addLog(fmt.Sprintf("Weather at %s%s: %s [%s] (%.0f°F) — %s",
+			locDesc, srcTag, rep.Description, rep.ProfileLabel, rep.TemperatureF, rep.LocalTimeStr))
 	}
 
 	if s.weather != nil {
