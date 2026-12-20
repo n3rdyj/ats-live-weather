@@ -298,27 +298,96 @@ func typeCommandHardware(cmd string) {
 	}
 }
 
-// waitForTimeJumpAndLiveFrames waits for ATS to finish processing g_set_time
-// before sending the closing ` key.
-func waitForTimeJumpAndLiveFrames(preGameTime uint32, maxWait time.Duration) {
+// waitForSmoothRenderFrames waits until ATS's live render_time counter advances on
+// requiredStreak consecutive polls without hitching/freezing. This guarantees ATS is
+// completely unfrozen (finished g_set_time 21-hour traffic/skybox reload, autosave,
+// or initial cab load-in) BEFORE we send an opening or closing ` key!
+func waitForSmoothRenderFrames(requiredStreak int, pollInterval time.Duration, maxWait time.Duration) bool {
 	deadline := time.Now().Add(maxWait)
-
-	// Minimum initial settle so ATS has received Enter and started executing the script.
-	time.Sleep(350 * time.Millisecond)
+	var lastRender uint64
+	streak := 0
 
 	for time.Now().Before(deadline) {
 		f := ReadLiveSCSTelemetry()
 		if !f.Connected {
-			return
+			return false
 		}
-		if f.GameTimeMinutes != preGameTime {
-			// g_set_time applied! Wait 1.8s for lighting/traffic/autosave to finish.
-			time.Sleep(1800 * time.Millisecond)
-			return
+		if f.RenderTime > 0 && lastRender > 0 && f.RenderTime > lastRender {
+			streak++
+			if streak >= requiredStreak {
+				return true
+			}
+		} else if lastRender > 0 {
+			// Engine hitched or froze on this slice — reset streak until it is smooth again!
+			streak = 0
 		}
-		time.Sleep(60 * time.Millisecond)
+		lastRender = f.RenderTime
+		time.Sleep(pollInterval)
 	}
-	time.Sleep(800 * time.Millisecond)
+	return false
+}
+
+// waitForTimeJumpAndLiveFrames waits for ATS to process g_set_time, survive any
+// multi-second engine freeze (e.g. 21-hour wrap-around simulating traffic/sky/autosave),
+// and resume smooth frame rendering before sending the closing ` key.
+func waitForTimeJumpAndLiveFrames(preGameTime uint32, maxWait time.Duration) {
+	deadline := time.Now().Add(maxWait)
+
+	// Minimum initial settle so ATS receives Enter and begins executing ats_lw.cfg.
+	time.Sleep(300 * time.Millisecond)
+
+	// Phase 1: Wait up to 6s for GameTimeMinutes to jump (>=2 min delta) or for a render freeze.
+	phase1Deadline := time.Now().Add(6 * time.Second)
+	if phase1Deadline.After(deadline) {
+		phase1Deadline = deadline
+	}
+	var prevRender uint64
+	frozenPolls := 0
+	sawFreeze := false
+
+	for time.Now().Before(phase1Deadline) {
+		f := ReadLiveSCSTelemetry()
+		if !f.Connected {
+			return
+		}
+		// Compute absolute minute delta (ignore normal 1-minute highway clock ticks).
+		var diff uint32
+		if f.GameTimeMinutes >= preGameTime {
+			diff = f.GameTimeMinutes - preGameTime
+		} else {
+			diff = preGameTime - f.GameTimeMinutes
+		}
+		if diff >= 2 {
+			// g_set_time applied! Wait 450ms for any immediate skybox/traffic freeze to start,
+			// then fall through to Phase 2 which waits until ATS is 100% unfrozen.
+			time.Sleep(450 * time.Millisecond)
+			break
+		}
+		if prevRender > 0 && f.RenderTime == prevRender {
+			frozenPolls++
+			if frozenPolls >= 4 {
+				sawFreeze = true
+			}
+		} else {
+			if sawFreeze && f.RenderTime > prevRender {
+				// Engine just came out of a freeze — proceed to Phase 2 smooth-frame verification.
+				break
+			}
+			frozenPolls = 0
+		}
+		prevRender = f.RenderTime
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// Phase 2: Require 10 consecutive 50ms polls (500ms) of uninterrupted live frame rendering.
+	// While ATS is frozen re-simulating traffic/lighting/autosave, RenderTime stops and the
+	// streak resets to 0 — so we NEVER drop the closing ` key during a freeze!
+	remaining := time.Until(deadline)
+	if remaining < 2*time.Second {
+		remaining = 2 * time.Second
+	}
+	waitForSmoothRenderFrames(10, 50*time.Millisecond, remaining)
+	time.Sleep(150 * time.Millisecond)
 }
 
 // SendATSConsoleBatch executes cmds via `exec /home/ats_lw.cfg` using a strict mutex
@@ -345,13 +414,18 @@ func SendATSConsoleBatch(summary string, cmds []string, autoFocus bool, heavyTex
 		}
 	}
 
-	// Step 3: Make sure ATS is connected and not sitting in the Escape pause menu.
+	// Step 3: Make sure ATS is connected, unpaused, and actively rendering smooth frames
+	// (not mid-loading screen or cab fade-in stutter).
 	preFrame := ReadLiveSCSTelemetry()
 	if !preFrame.Connected {
 		return errors.New("ATS telemetry not active yet")
 	}
 	if preFrame.Paused {
 		return errors.New("ATS is currently paused")
+	}
+	waitForSmoothRenderFrames(5, 50*time.Millisecond, 3*time.Second)
+	if !IsATSFocused() {
+		return errors.New("ATS lost focus before console open")
 	}
 
 	// Wait briefly if Ctrl or Shift is still held from a global hotkey (Ctrl+Shift+S/T).
@@ -361,12 +435,13 @@ func SendATSConsoleBatch(summary string, cmds []string, autoFocus bool, heavyTex
 	tapHWKey(vkGrave, scanGrave)
 	time.Sleep(240 * time.Millisecond)
 
-	// Step 5: Type `exec /home/ats_lw.cfg` + Enter (Caps-Lock safe!).
+	// Step 5: Type `exec /home/ats_lw.cfg`, sample GameTimeMinutes right before Enter, then press Enter.
 	typeCommandHardware(atsExecConsoleCommand)
 	time.Sleep(90 * time.Millisecond)
+	preEnterGameTime := ReadLiveSCSTelemetry().GameTimeMinutes
 	tapHWKey(vkReturn, scanReturn)
 
-	// Wait for ATS to finish executing the script before sending the closing ` key.
+	// Wait for ATS to finish executing the script and unfreeze before sending the closing ` key.
 	hasTime := false
 	hasSkyboxOrWeather := false
 	for _, c := range cmds {
@@ -380,13 +455,16 @@ func SendATSConsoleBatch(summary string, cmds []string, autoFocus bool, heavyTex
 	}
 
 	if hasTime {
-		waitForTimeJumpAndLiveFrames(preFrame.GameTimeMinutes, 3*time.Second)
+		waitForTimeJumpAndLiveFrames(preEnterGameTime, 12*time.Second)
 	} else {
-		settleDelay := 450 * time.Millisecond
+		settleDelay := 350 * time.Millisecond
 		if heavyTextureDelay && hasSkyboxOrWeather {
-			settleDelay = 2000 * time.Millisecond
+			settleDelay = 1500 * time.Millisecond
 		}
 		time.Sleep(settleDelay)
+		// Wait until ATS finishes any skybox/weather load hitch and renders 6 smooth frames (300ms).
+		waitForSmoothRenderFrames(6, 50*time.Millisecond, 5*time.Second)
+		time.Sleep(120 * time.Millisecond)
 	}
 
 	// Step 6: ONE clean KEYEVENTF_SCANCODE ` tap to CLOSE the console.

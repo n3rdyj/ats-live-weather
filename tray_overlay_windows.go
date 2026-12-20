@@ -435,11 +435,16 @@ func (o *desktopOverlay) buildMenuButtons() []hudButton {
 	var btns []hudButton
 	pad := int32(14)
 	gap := int32(8)
+	col4W := (int32(overlayWidth) - 2*pad - 3*gap) / 4
 	col3W := (int32(overlayWidth) - 2*pad - 2*gap) / 3
 	col2W := (int32(overlayWidth) - 2*pad - gap) / 2
 
-	addWeatherBtn := func(row, col int32, id, label string) {
-		x := pad + col*(col3W+gap)
+	addWeatherBtn := func(row, col, totalCols int32, id, label string) {
+		btnW := col3W
+		if totalCols == 4 {
+			btnW = col4W
+		}
+		x := pad + col*(btnW+gap)
 		y := int32(126) + row*38
 		border := colBorder
 		if activeCat == id {
@@ -448,19 +453,20 @@ func (o *desktopOverlay) buildMenuButtons() []hudButton {
 		btns = append(btns, hudButton{
 			id:     "weather:" + id,
 			label:  label,
-			rect:   winRect{x, y, x + col3W, y + 32},
+			rect:   winRect{x, y, x + btnW, y + 32},
 			bg:     colCard,
 			fg:     colText,
 			border: border,
 		})
 	}
 
-	addWeatherBtn(0, 0, "clear", "Clear")
-	addWeatherBtn(0, 1, "cloudy", "Cloudy")
-	addWeatherBtn(0, 2, "overcast", "Overcast")
-	addWeatherBtn(1, 0, "fog", "Fog / Mist")
-	addWeatherBtn(1, 1, "rain", "Rain")
-	addWeatherBtn(1, 2, "storm", "Heavy Storm")
+	addWeatherBtn(0, 0, 3, "clear", "Clear")
+	addWeatherBtn(0, 1, 3, "cloudy", "Cloudy")
+	addWeatherBtn(0, 2, 3, "overcast", "Overcast")
+	addWeatherBtn(1, 0, 4, "fog", "Fog")
+	addWeatherBtn(1, 1, 4, "rain", "Rain")
+	addWeatherBtn(1, 2, 4, "snow", "Snow")
+	addWeatherBtn(1, 3, 4, "storm", "Storm")
 
 	// Action buttons (y = 212)
 	btns = append(btns,

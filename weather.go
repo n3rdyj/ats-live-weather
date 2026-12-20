@@ -25,6 +25,7 @@ func DefaultWeatherProfiles() map[string]WeatherProfileRule {
 		"overcast": {WeatherIndex: 0, SkyboxIndex: 2}, // Heavy overcast clouds
 		"fog":      {WeatherIndex: 0, SkyboxIndex: 3}, // Fog / low visibility mist
 		"rain":     {WeatherIndex: 1, SkyboxIndex: 1}, // Light to moderate rain
+		"snow":     {WeatherIndex: 1, SkyboxIndex: 2}, // Snow / flurries (native snow with SCS Snow Add-On or Frosty Winter)
 		"storm":    {WeatherIndex: 1, SkyboxIndex: 3}, // Heavy storm / thunderstorm + low visibility
 	}
 }
@@ -73,22 +74,22 @@ var wmoLookup = map[int]wmoEntry{
 	51: {"Light Drizzle", "rain", "🌦️"},
 	53: {"Moderate Drizzle", "rain", "🌦️"},
 	55: {"Dense Drizzle", "rain", "🌧️"},
-	56: {"Light Freezing Drizzle", "rain", "🌧️"},
-	57: {"Dense Freezing Drizzle", "rain", "🌧️"},
+	56: {"Light Freezing Drizzle", "snow", "🌨️"},
+	57: {"Dense Freezing Drizzle", "snow", "🌨️"},
 	61: {"Slight Rain", "rain", "🌧️"},
 	63: {"Moderate Rain", "rain", "🌧️"},
 	65: {"Heavy Rain", "storm", "⛈️"},
-	66: {"Light Freezing Rain", "rain", "🌧️"},
-	67: {"Heavy Freezing Rain", "storm", "⛈️"},
-	71: {"Slight Snowfall", "rain", "🌨️"},
-	73: {"Moderate Snowfall", "rain", "🌨️"},
-	75: {"Heavy Snowfall", "storm", "❄️"},
-	77: {"Snow Grains", "rain", "❄️"},
+	66: {"Light Freezing Rain", "snow", "🌨️"},
+	67: {"Heavy Freezing Rain", "snow", "❄️"},
+	71: {"Slight Snowfall", "snow", "🌨️"},
+	73: {"Moderate Snowfall", "snow", "🌨️"},
+	75: {"Heavy Snowfall", "snow", "❄️"},
+	77: {"Snow Grains", "snow", "❄️"},
 	80: {"Slight Rain Showers", "rain", "🌦️"},
 	81: {"Moderate Rain Showers", "rain", "🌧️"},
 	82: {"Violent Rain Showers", "storm", "⛈️"},
-	85: {"Slight Snow Showers", "rain", "🌨️"},
-	86: {"Heavy Snow Showers", "storm", "❄️"},
+	85: {"Slight Snow Showers", "snow", "🌨️"},
+	86: {"Heavy Snow Showers", "snow", "❄️"},
 	95: {"Thunderstorm", "storm", "⛈️"},
 	96: {"Thunderstorm w/ Slight Hail", "storm", "⛈️"},
 	99: {"Thunderstorm w/ Heavy Hail", "storm", "⛈️"},
@@ -100,6 +101,7 @@ var profileDisplayNames = map[string]string{
 	"overcast": "Overcast",
 	"fog":      "Fog / Mist",
 	"rain":     "Rain",
+	"snow":     "Snow",
 	"storm":    "Heavy Storm",
 }
 
@@ -145,8 +147,8 @@ func ClassifyWMO(
 		icon = "☁️"
 	}
 
-	// Upgrade precipitation intensity cleanly.
-	if precipMm >= 5.0 {
+	// Upgrade precipitation intensity cleanly (preserve snow as snow unless thunderstorm).
+	if precipMm >= 5.0 && category != "snow" {
 		category = "storm"
 		if entry.category != "storm" {
 			desc = desc + " (Heavy Downpour)"

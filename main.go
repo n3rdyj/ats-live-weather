@@ -264,13 +264,18 @@ func (s *AppState) tick() bool {
 	now := time.Now()
 	s.updateMotionLocked(frame, demoMode, now)
 
-	// Flush manually queued Test/Sync commands once ATS is focused and unpaused.
+	// Flush manually queued Test/Sync commands once ATS is focused, unpaused, and safely stopped (when Wheel-Safe is ON).
 	if len(s.pendingManual) > 0 && (!s.settings.LiveKeys || (IsATSFocused() && !frame.Paused)) {
-		queued := append([]string(nil), s.pendingManual...)
-		summary := s.pendingManualSummary
-		if s.dispatchBatch(summary, queued, false) {
-			s.pendingManual = nil
-			s.pendingManualSummary = ""
+		if s.settings.LiveKeys && wheelSafe && s.truckMoving {
+			s.pendingAutoReason = "Queued: will apply safely when truck stops"
+		} else {
+			queued := append([]string(nil), s.pendingManual...)
+			summary := s.pendingManualSummary
+			if s.dispatchBatch(summary, queued, false) {
+				s.pendingManual = nil
+				s.pendingManualSummary = ""
+				s.pendingAutoReason = ""
+			}
 		}
 	}
 
@@ -320,8 +325,10 @@ func (s *AppState) tick() bool {
 	lat, lon := ATSToLatLon(frame.X, frame.Z)
 	s.lat, s.lon = lat, lon
 
-	moved := !s.hasLastPos || HaversineKm(s.lastLat, s.lastLon, lat, lon) >= 30.0
-	expired := now.Sub(s.lastFetchAt) >= 5*time.Minute
+	// Small-city localized patch detection: re-check every ~7.5 real miles (12 km) or 3 minutes,
+	// with a 30-second rate-limit floor on fast interstates so NOAA NWS is never spammed.
+	moved := !s.hasLastPos || (HaversineKm(s.lastLat, s.lastLon, lat, lon) >= 12.0 && now.Sub(s.lastFetchAt) >= 30*time.Second)
+	expired := now.Sub(s.lastFetchAt) >= 3*time.Minute
 
 	if moved || expired || s.weather == nil {
 		// Only clone profile map when actually fetching new weather (~every 5 min or 30 km).
@@ -361,7 +368,7 @@ func (s *AppState) tick() bool {
 	}
 
 	if s.weather != nil {
-		cooldown := 2 * time.Minute
+		cooldown := 45 * time.Second
 		if demoMode {
 			cooldown = 0
 		}
@@ -384,10 +391,10 @@ func (s *AppState) tick() bool {
 		}
 
 		if len(batch) > 0 {
-			// Cab load-in / unpause grace period: wait 4 seconds AFTER ATS actually unpauses
+			// Cab load-in / unpause grace period: wait 6 seconds AFTER ATS actually unpauses
 			// into the live cab (Main Menu / loading screen / Map -> Drive) so DirectInput,
-			// plugins, and skyboxes are 100% awake before our first ` keypress.
-			if s.settings.LiveKeys && !demoMode && !s.unpausedAt.IsZero() && now.Sub(s.unpausedAt) < 4*time.Second {
+			// plugins (like TMRealWalk cover fade), and skyboxes are 100% awake before our first ` keypress.
+			if s.settings.LiveKeys && !demoMode && !s.unpausedAt.IsZero() && now.Sub(s.unpausedAt) < 6*time.Second {
 				return true
 			}
 			// Wheel-Safe protection: NEVER pop the console while driving!
@@ -421,7 +428,7 @@ func (s *AppState) tick() bool {
 					s.controller.MarkTimeApplied()
 				}
 			}
-		} else {
+		} else if len(s.pendingManual) == 0 {
 			s.pendingAutoReason = ""
 		}
 	}
@@ -450,6 +457,13 @@ func (s *AppState) TriggerTestProfile(category string) bool {
 	summary := fmt.Sprintf("Manual Test: %s (Weather %d f, Skybox %d)",
 		ProfileDisplayName(category), rule.WeatherIndex, rule.SkyboxIndex)
 	s.addLog(summary)
+	if s.settings.LiveKeys && s.settings.WheelSafeStoppedOnly && s.truckMoving {
+		s.pendingManual = cmds
+		s.pendingManualSummary = summary
+		s.pendingAutoReason = "Queued: will apply safely when truck stops"
+		s.addLog("Wheel-Safe: truck is moving — queued weather test until you stop!")
+		return true
+	}
 	if s.dispatchBatch(summary, cmds, true) {
 		s.pendingManual = nil
 		s.pendingManualSummary = ""
@@ -489,6 +503,13 @@ func (s *AppState) TriggerForceWeather() {
 	)
 	summary := fmt.Sprintf("Manual Weather Sync: %s (%.0fF)",
 		s.weather.ProfileLabel, s.weather.TemperatureF)
+	if s.settings.LiveKeys && s.settings.WheelSafeStoppedOnly && s.truckMoving {
+		s.pendingManual = cmds
+		s.pendingManualSummary = summary
+		s.pendingAutoReason = "Queued: will apply safely when truck stops"
+		s.addLog("Wheel-Safe: truck is moving — queued weather sync until you stop!")
+		return
+	}
 	if s.dispatchBatch(summary, cmds, true) {
 		s.pendingManual = nil
 		s.pendingManualSummary = ""
@@ -517,6 +538,13 @@ func (s *AppState) TriggerForceTime() {
 	cmd := s.controller.PlanTimeCommand("startup", s.weather.LocalTime, s.telemetry.GameTimeMinutes, false, true)
 	summary := fmt.Sprintf("Manual Time Sync: %s (%s)",
 		s.weather.LocalTimeStr, s.weather.TimezoneName)
+	if s.settings.LiveKeys && s.settings.WheelSafeStoppedOnly && s.truckMoving {
+		s.pendingManual = []string{cmd}
+		s.pendingManualSummary = summary
+		s.pendingAutoReason = "Queued: will sync time safely when truck stops"
+		s.addLog("Wheel-Safe: truck is moving — queued Sync Time until you come to a stop!")
+		return
+	}
 	if s.dispatchBatch(summary, []string{cmd}, true) {
 		s.pendingManual = nil
 		s.pendingManualSummary = ""

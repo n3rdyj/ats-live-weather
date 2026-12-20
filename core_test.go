@@ -50,6 +50,11 @@ func TestSixWeatherProfiles(t *testing.T) {
 	if cat != "rain" || w != 1 || sky != 1 {
 		t.Fatalf("rain mismatch: cat=%s w=%d sky=%d", cat, w, sky)
 	}
+	// Snow / flurries
+	_, cat, _, w, sky = ClassifyWMO(71, 95, 1.0, true, profiles)
+	if cat != "snow" || w != 1 || sky != 2 {
+		t.Fatalf("snow mismatch: cat=%s w=%d sky=%d", cat, w, sky)
+	}
 	// Heavy storm
 	_, cat, _, w, sky = ClassifyWMO(95, 100, 8.0, true, profiles)
 	if cat != "storm" || w != 1 || sky != 3 {
@@ -235,22 +240,22 @@ func TestVersionComparisonAndNotes(t *testing.T) {
 func TestClassifyNWSCondition(t *testing.T) {
 	profiles := DefaultWeatherProfiles()
 
-	// Light snow flurries (e.g., Sandpoint, ID KSZT) must trigger precipitation (rain profile -> weather 1)!
+	// Light snow flurries (e.g., Sandpoint, ID KSZT) must map to dedicated snow profile -> weather 1!
 	_, cat, _, w, _ := ClassifyNWSCondition("Light Snow Flurries", nil, nil, nil, "", true, profiles)
-	if cat != "rain" || w != 1 {
-		t.Fatalf("expected snow flurries to trigger precipitation, got cat=%s w=%d", cat, w)
+	if cat != "snow" || w != 1 {
+		t.Fatalf("expected snow flurries to trigger snow profile (weather 1), got cat=%s w=%d", cat, w)
 	}
 
 	// PresentWeather METAR tag with snow even when textDescription is generic
 	_, cat, _, w, _ = ClassifyNWSCondition("Overcast", []nwsPresentWeather{{Intensity: "light", Weather: "snow"}}, nil, nil, "", true, profiles)
-	if cat != "rain" || w != 1 {
-		t.Fatalf("expected METAR snow presentWeather to trigger precipitation, got cat=%s w=%d", cat, w)
+	if cat != "snow" || w != 1 {
+		t.Fatalf("expected METAR snow presentWeather to trigger snow profile, got cat=%s w=%d", cat, w)
 	}
 
 	// Raw METAR fallback when NWS JSON textDescription & cloudLayers are blank during MADIS lag!
 	desc, cat, _, w, _ := ClassifyNWSCondition("", nil, nil, nil, "KSZT 192055Z AUTO 18007KT 4SM -SN BR OVC012 02/01 A2978 RMK AO2", true, profiles)
-	if cat != "rain" || w != 1 || desc != "Light Snow" {
-		t.Fatalf("expected raw METAR -SN to trigger precipitation (Light Snow), got desc=%q cat=%s w=%d", desc, cat, w)
+	if cat != "snow" || w != 1 || desc != "Light Snow" {
+		t.Fatalf("expected raw METAR -SN to trigger snow profile (Light Snow), got desc=%q cat=%s w=%d", desc, cat, w)
 	}
 
 	// Raw METAR remarks (RMK) must NOT trigger false rain/thunder (e.g. RAB15 = rain began 15m ago, TSNO = no thunder sensor)

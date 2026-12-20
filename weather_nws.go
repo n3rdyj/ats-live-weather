@@ -456,17 +456,17 @@ func ClassifyNWSCondition(
 	lowVis := visibilityM != nil && *visibilityM > 0 && *visibilityM <= 2400
 
 	switch {
-	case hasThunder || (hasHeavy && (hasRain || hasSnow)):
+	case hasThunder || (hasHeavy && hasRain && !hasSnow):
 		category = "storm"
-		if hasSnow && !hasThunder {
+		icon = "⛈️"
+	case hasSnow:
+		// Dedicated Snow profile (triggers ATS precipitation weather 1 -> native snow with SCS Snow Add-On or Frosty Winter)
+		category = "snow"
+		if hasHeavy {
 			icon = "❄️"
 		} else {
-			icon = "⛈️"
+			icon = "🌨️"
 		}
-	case hasSnow:
-		// Maps snow/flurries to ATS precipitation (triggers snow with Frosty Winter, or precip in vanilla)
-		category = "rain"
-		icon = "🌨️"
 	case hasRain:
 		category = "rain"
 		icon = "🌧️"
