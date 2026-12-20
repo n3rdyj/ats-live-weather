@@ -32,11 +32,11 @@ type SyncController struct {
 	LastWeatherChangeAt   time.Time
 	StartupTimeSynced     bool
 	BetweenJobsTimeSynced bool
-	VanillaRainLocked     bool
+	LastBadWeatherFactor  int // -1 = unset, 0 = locked dry, 1 = locked active rain/snow
 }
 
 func NewSyncController() *SyncController {
-	return &SyncController{}
+	return &SyncController{LastBadWeatherFactor: -1}
 }
 
 func (c *SyncController) ResetSession() {
@@ -44,7 +44,7 @@ func (c *SyncController) ResetSession() {
 	c.LastCategory = ""
 	c.StartupTimeSynced = false
 	c.BetweenJobsTimeSynced = false
-	c.VanillaRainLocked = false
+	c.LastBadWeatherFactor = -1
 }
 
 // PlanWeatherCommands returns the sequence of ATS console commands needed to transition
@@ -63,19 +63,29 @@ func (c *SyncController) PlanWeatherCommands(
 ) []string {
 	var cmds []string
 
-	if lockVanillaRain && !c.VanillaRainLocked {
-		cmds = append(cmds, "g_bad_weather_factor 0")
+	// Match g_bad_weather_factor to the live weather state:
+	//   - Dry weather (WeatherIndex == 0): 0 -> stops vanilla random rain from overriding clear/overcast skies.
+	//   - Rain/Snow/Storm (WeatherIndex == 1): 1 -> keeps snow/rain falling continuously instead of ATS
+	//     shutting it off a couple blocks down the road when its internal climate timer ticks!
+	targetFactor := 0
+	if atsWeatherIdx%2 == 1 {
+		targetFactor = 1
 	}
 
 	if !force && c.HasWeather {
 		sameWeather := c.LastWeatherIndex == atsWeatherIdx
 		sameSkybox := !useSkyboxControl || c.LastSkyboxIndex == atsSkyboxIdx
-		if sameWeather && sameSkybox {
+		sameFactor := !lockVanillaRain || c.LastBadWeatherFactor == targetFactor
+		if sameWeather && sameSkybox && sameFactor {
 			return cmds
 		}
 		if now.Sub(c.LastWeatherChangeAt) < cooldown {
 			return cmds
 		}
+	}
+
+	if lockVanillaRain && (force || c.LastBadWeatherFactor != targetFactor) {
+		cmds = append(cmds, fmt.Sprintf("g_bad_weather_factor %d", targetFactor))
 	}
 
 	flag := "i"
@@ -106,7 +116,11 @@ func (c *SyncController) MarkWeatherApplied(category string, atsWeatherIdx, atsS
 	c.HasWeather = true
 	c.LastWeatherChangeAt = now
 	if lockedRain {
-		c.VanillaRainLocked = true
+		if atsWeatherIdx%2 == 1 {
+			c.LastBadWeatherFactor = 1
+		} else {
+			c.LastBadWeatherFactor = 0
+		}
 	}
 }
 

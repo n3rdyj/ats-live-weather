@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.6</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.6.1</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -297,8 +297,8 @@
     </div>
     <div class="control-row">
       <div>
-        <strong>Auto-Lock Vanilla Random Rain Off</strong>
-        <div class="control-sub">Sends <code>g_bad_weather_factor 0</code> once per session so vanilla rain won't override live weather.</div>
+        <strong>Auto-Manage Vanilla Rain/Snow Persistence</strong>
+        <div class="control-sub">Sets <code>g_bad_weather_factor 0</code> in dry weather (blocks random rain) and <code>1</code> during live rain/snow/storms so precipitation keeps falling while driving.</div>
       </div>
       <button id="lockRainBtn" class="toggle-on" onclick="toggleSetting('lockVanillaRain')">ON</button>
     </div>

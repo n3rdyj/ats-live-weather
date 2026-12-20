@@ -79,17 +79,24 @@ func TestControllerSkyboxCommands(t *testing.T) {
 		t.Fatalf("expected only skybox change from fog to overcast, got: %v", cmds2)
 	}
 
-	// Instant test transition into Heavy Storm should send g_set_weather 1 f + g_set_skybox 3
+	// Instant test transition into Heavy Storm should set g_bad_weather_factor 1 + g_set_weather 1 f + g_set_skybox 3
 	cmds3 := ctrl.PlanWeatherCommands("storm", 1, 3, true, true, true, 0, now.Add(4*time.Minute), true)
-	if len(cmds3) != 2 || cmds3[0] != "g_set_weather 1 f" || cmds3[1] != "g_set_skybox 3" {
-		t.Fatalf("expected instant storm commands, got: %v", cmds3)
+	if len(cmds3) != 3 || cmds3[0] != "g_bad_weather_factor 1" || cmds3[1] != "g_set_weather 1 f" || cmds3[2] != "g_set_skybox 3" {
+		t.Fatalf("expected instant storm commands with persistence factor 1, got: %v", cmds3)
 	}
 
-	// Gradual automatic transition into Rain should ONLY send g_set_weather 1 i (no conflicting g_set_skybox!)
+	// Gradual automatic transition into Snow/Rain should send g_bad_weather_factor 1 + g_set_weather 1 i (no conflicting g_set_skybox!)
 	ctrl.MarkWeatherApplied("overcast", 0, 2, true, now)
-	cmds4 := ctrl.PlanWeatherCommands("rain", 1, 1, true, true, false, 2*time.Minute, now.Add(5*time.Minute), false)
-	if len(cmds4) != 1 || cmds4[0] != "g_set_weather 1 i" {
-		t.Fatalf("expected gradual rain without skybox override, got: %v", cmds4)
+	cmds4 := ctrl.PlanWeatherCommands("snow", 1, 2, true, true, false, 2*time.Minute, now.Add(5*time.Minute), false)
+	if len(cmds4) != 2 || cmds4[0] != "g_bad_weather_factor 1" || cmds4[1] != "g_set_weather 1 i" {
+		t.Fatalf("expected gradual snow with persistence factor 1 and no skybox override, got: %v", cmds4)
+	}
+	ctrl.MarkWeatherApplied("snow", 1, 2, true, now.Add(5*time.Minute))
+
+	// Transition back OUT of Snow into Clear must drop g_bad_weather_factor back to 0!
+	cmds5 := ctrl.PlanWeatherCommands("clear", 0, 1, true, true, false, 2*time.Minute, now.Add(8*time.Minute), false)
+	if len(cmds5) != 3 || cmds5[0] != "g_bad_weather_factor 0" || cmds5[1] != "g_set_weather 0 i" || cmds5[2] != "g_set_skybox 1" {
+		t.Fatalf("expected snow->clear transition to reset g_bad_weather_factor to 0, got: %v", cmds5)
 	}
 }
 

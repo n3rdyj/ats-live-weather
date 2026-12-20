@@ -713,8 +713,8 @@ func main() {
 		}
 		if patch.LockVanillaRain != nil {
 			app.settings.LockVanillaRain = *patch.LockVanillaRain
-			app.controller.VanillaRainLocked = false
-			app.addLog(fmt.Sprintf("Auto-lock vanilla rain set to %v", *patch.LockVanillaRain))
+			app.controller.LastBadWeatherFactor = -1
+			app.addLog(fmt.Sprintf("Auto-manage rain/snow persistence set to %v", *patch.LockVanillaRain))
 		}
 		if patch.InstantTransition != nil {
 			app.settings.InstantTransition = *patch.InstantTransition
