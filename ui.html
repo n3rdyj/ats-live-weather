@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.6.1</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.6.2</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -333,10 +333,11 @@
     <div class="control-row">
       <div>
         <strong>Real-World Time-of-Day Sync</strong>
-        <div class="control-sub"><strong>Between Jobs Only</strong> lets you sleep &amp; meet delivery deadlines normally, then auto-resyncs real-world time after you drop your load.</div>
+        <div class="control-sub"><strong>Between Jobs Only</strong> protects offline deadlines/sleep. <strong>External Contracts (Resync at Stops)</strong> auto-resyncs whenever ATS drifts &gt;45m while you're stopped (red light, fuel, weigh station).</div>
       </div>
       <select id="timeSyncSelect" onchange="changeTimeSync(this.value)">
-        <option value="between_jobs">Between Jobs Only (Recommended)</option>
+        <option value="between_jobs">Between Jobs Only (Offline Jobs)</option>
+        <option value="external_stops">External Contracts (Resync at Stops)</option>
         <option value="startup">Startup Only</option>
         <option value="off">Off (Weather Only)</option>
         <option value="continuous_forward">Safe Forward Sync</option>
@@ -349,7 +350,7 @@
   </div>
 
   <div class="card">
-    <h2>6 Weather Profiles (Fog / Overcast / Heavy Storm)</h2>
+    <h2>7 Weather Profiles (Clear / Cloudy / Overcast / Fog / Rain / Snow / Storm)</h2>
     <div class="control-sub">Click <strong>Test</strong> on any profile to preview it in ATS, or tweak skybox indices if you use a custom graphics mod (like Weather 3.x or Grimes).</div>
     <div id="profileGrid" class="profile-grid"></div>
     <div class="btn-row">

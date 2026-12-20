@@ -331,40 +331,50 @@ func (s *AppState) tick() bool {
 	expired := now.Sub(s.lastFetchAt) >= 3*time.Minute
 
 	if moved || expired || s.weather == nil {
-		// Only clone profile map when actually fetching new weather (~every 5 min or 30 km).
+		// Only clone profile map when actually fetching new weather (~every 3 min or 12 km).
 		profiles := s.cloneProfilesLocked()
+		prevWeather := s.weather
 		s.mu.Unlock()
 		var rep *WeatherReport
 		var err error
 		if offlineMode {
 			rep = OfflineSampleWeather(lat, lon, profiles)
 		} else {
-			rep, err = FetchLiveWeather(lat, lon, profiles)
-			if err != nil {
+			rep, err = FetchLiveWeather(lat, lon, profiles, prevWeather)
+			if err != nil && prevWeather == nil {
 				rep = OfflineSampleWeather(lat, lon, profiles)
 			}
 		}
 		s.mu.Lock()
-		if err != nil {
-			s.addLog(fmt.Sprintf("Live weather fetch failed (%v) — using offline sample", err))
-		}
-		s.weather = rep
-		s.lastFetchAt = now
-		s.lastLat, s.lastLon = lat, lon
-		s.hasLastPos = true
+		if rep != nil {
+			if err != nil {
+				s.addLog(fmt.Sprintf("Live weather fetch failed (%v) — using offline sample", err))
+			}
+			s.weather = rep
+			s.lastFetchAt = now
+			s.lastLat, s.lastLon = lat, lon
+			s.hasLastPos = true
 
-		locDesc := fmt.Sprintf("%.2f, %.2f", lat, lon)
-		if rep.LocationName != "" {
-			locDesc = rep.LocationName
-		} else if frame.Label != "" {
-			locDesc = frame.Label
+			locDesc := fmt.Sprintf("%.2f, %.2f", lat, lon)
+			if rep.LocationName != "" {
+				locDesc = rep.LocationName
+			} else if frame.Label != "" {
+				locDesc = frame.Label
+			}
+			srcTag := ""
+			if rep.Source != "" {
+				srcTag = " (" + rep.Source + ")"
+			}
+			s.addLog(fmt.Sprintf("Weather at %s%s: %s [%s] (%.0f°F) — %s",
+				locDesc, srcTag, rep.Description, rep.ProfileLabel, rep.TemperatureF, rep.LocalTimeStr))
+		} else {
+			// Temporary NOAA blip — keep current valid live airport weather & city name and retry in ~45s!
+			s.lastFetchAt = now.Add(-2*time.Minute - 15*time.Second)
+			if time.Since(s.lastWarnAt) >= 30*time.Second {
+				s.addLog(fmt.Sprintf("Weather refresh deferred: %v", err))
+				s.lastWarnAt = now
+			}
 		}
-		srcTag := ""
-		if rep.Source != "" {
-			srcTag = " (" + rep.Source + ")"
-		}
-		s.addLog(fmt.Sprintf("Weather at %s%s: %s [%s] (%.0f°F) — %s",
-			locDesc, srcTag, rep.Description, rep.ProfileLabel, rep.TemperatureF, rep.LocalTimeStr))
 	}
 
 	if s.weather != nil {
@@ -398,11 +408,16 @@ func (s *AppState) tick() bool {
 				return true
 			}
 			// Wheel-Safe protection: NEVER pop the console while driving!
-			if s.settings.LiveKeys && wheelSafe && s.truckMoving {
-				s.pendingAutoReason = fmt.Sprintf(
-					"Live update ready (%s) — waiting until truck stops so wheel input isn't interrupted",
-					s.weather.ProfileLabel,
-				)
+			// Also strictly require stopped truck for external_stops time resyncs even if Wheel-Safe is toggled off.
+			if s.settings.LiveKeys && s.truckMoving && (wheelSafe || (timeCmd != "" && timeMode == "external_stops")) {
+				if len(weatherCmds) > 0 {
+					s.pendingAutoReason = fmt.Sprintf(
+						"Live update ready (%s) — waiting until truck stops",
+						s.weather.ProfileLabel,
+					)
+				} else {
+					s.pendingAutoReason = "Time resync ready — will apply at next stop"
+				}
 				return true
 			}
 			s.pendingAutoReason = ""
@@ -705,6 +720,7 @@ func main() {
 			app.settings.TimeSyncMode = *patch.TimeSyncMode
 			app.controller.StartupTimeSynced = false
 			app.controller.BetweenJobsTimeSynced = false
+			app.controller.LastTimeSyncAt = time.Time{}
 			app.addLog("Time-of-day sync mode set to: " + *patch.TimeSyncMode)
 		}
 		if patch.UseSkyboxControl != nil {

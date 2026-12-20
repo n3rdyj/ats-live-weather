@@ -25,7 +25,7 @@ func DefaultWeatherProfiles() map[string]WeatherProfileRule {
 		"overcast": {WeatherIndex: 0, SkyboxIndex: 2}, // Heavy overcast clouds
 		"fog":      {WeatherIndex: 0, SkyboxIndex: 3}, // Fog / low visibility mist
 		"rain":     {WeatherIndex: 1, SkyboxIndex: 1}, // Light to moderate rain
-		"snow":     {WeatherIndex: 1, SkyboxIndex: 2}, // Snow / flurries (native snow with SCS Snow Add-On or Frosty Winter)
+		"snow":     {WeatherIndex: 1, SkyboxIndex: 1}, // Snow / flurries (skybox 1 avoids PNG heavy-fog skybox 2)
 		"storm":    {WeatherIndex: 1, SkyboxIndex: 3}, // Heavy storm / thunderstorm + low visibility
 	}
 }

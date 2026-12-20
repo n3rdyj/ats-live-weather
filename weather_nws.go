@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"time"
 	_ "time/tzdata" // Embed IANA timezones so Windows resolves America/* DST natively
 )
+
+var errNWSOutsideUS = errors.New("outside NOAA NWS US coverage")
 
 const (
 	nwsPointsURL = "https://api.weather.gov/points/%.4f,%.4f"
@@ -81,23 +84,41 @@ type metarSignals struct {
 }
 
 func nwsGetJSON(url string, dst any) error {
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", nwsUserAgent)
-	req.Header.Set("Accept", "application/geo+json")
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			time.Sleep(450 * time.Millisecond)
+		}
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("User-Agent", nwsUserAgent)
+		req.Header.Set("Accept", "application/geo+json")
 
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return err
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		status := resp.StatusCode
+		if status == http.StatusNotFound {
+			resp.Body.Close()
+			return errNWSOutsideUS
+		}
+		if status == http.StatusOK {
+			decErr := json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(dst)
+			resp.Body.Close()
+			return decErr
+		}
+		resp.Body.Close()
+		lastErr = fmt.Errorf("NWS HTTP %d", status)
+		// Only retry transient 5xx / 429 rate-limit blips
+		if status < 500 && status != http.StatusTooManyRequests {
+			return lastErr
+		}
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("NWS HTTP %d", resp.StatusCode)
-	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(dst)
+	return lastErr
 }
 
 // isUSICAOAirport returns true for standard 4-character US FAA/NWS ICAO airport METAR stations
@@ -706,11 +727,22 @@ func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (
 	}, nil
 }
 
-// FetchLiveWeather uses official US NOAA/NWS airport observations first,
-// automatically falling back to Open-Meteo for non-US regions (e.g. Canada/Mexico) or outages.
-func FetchLiveWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (*WeatherReport, error) {
-	if rep, err := FetchNWSWeather(lat, lon, profiles); err == nil {
+// FetchLiveWeather uses official US NOAA/NWS airport observations first.
+// It falls back immediately to Open-Meteo outside US coverage (Canada/Mexico HTTP 404),
+// while preserving valid nearby NOAA airport readings across brief 5xx NOAA blips instead
+// of snapping to raw-coordinate Open-Meteo forecasts mid-drive.
+func FetchLiveWeather(lat, lon float64, profiles map[string]WeatherProfileRule, prev *WeatherReport) (*WeatherReport, error) {
+	rep, err := FetchNWSWeather(lat, lon, profiles)
+	if err == nil {
 		return rep, nil
+	}
+	if errors.Is(err, errNWSOutsideUS) {
+		return FetchOpenMeteo(lat, lon, profiles)
+	}
+	// Transient NOAA blip inside the US: keep existing nearby NOAA airport weather instead of
+	// overwriting the city/snow state with a raw-coordinate Open-Meteo fallback!
+	if prev != nil && prev.Source == "NOAA NWS" && HaversineKm(prev.Latitude, prev.Longitude, lat, lon) < 120.0 {
+		return nil, fmt.Errorf("temporary NOAA NWS blip (%w) — keeping %s", err, prev.LocationName)
 	}
 	return FetchOpenMeteo(lat, lon, profiles)
 }
