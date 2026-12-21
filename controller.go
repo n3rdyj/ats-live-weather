@@ -160,17 +160,6 @@ func (c *SyncController) PlanTimeCommand(mode string, localReal time.Time, gameT
 			return ""
 		}
 		return cmd
-	case "external_stops":
-		// Designed for World of Trucks External Contracts (which use real-world delivery timers,
-		// not in-game clock deadlines): resyncs ATS back to real-world local daylight/time whenever
-		// ATS drifts >= 45 minutes (even while onJob == true!), gated strictly to when the truck is stopped.
-		if !c.LastTimeSyncAt.IsZero() && time.Since(c.LastTimeSyncAt) < 3*time.Minute {
-			return ""
-		}
-		if ClockDifferenceMinutes(gameMod, targetMod) >= 45 {
-			return cmd
-		}
-		return ""
 	case "startup":
 		if c.StartupTimeSynced {
 			return ""

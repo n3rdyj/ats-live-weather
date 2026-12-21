@@ -512,8 +512,6 @@ func (o *desktopOverlay) buildMenuButtons() []hudButton {
 	// Toggle row 2 (y = 304)
 	timeShort := "Time: Between Jobs"
 	switch timeMode {
-	case "external_stops":
-		timeShort = "Time: Ext. Stops"
 	case "startup":
 		timeShort = "Time: Startup Only"
 	case "off":
@@ -752,7 +750,7 @@ func (o *desktopOverlay) handleButtonClick(id string) {
 		o.app.mu.Unlock()
 		procInvalidateRect.Call(o.hwnd, 0, 0)
 	case id == "cycle_time":
-		order := []string{"between_jobs", "external_stops", "startup", "off", "continuous_forward"}
+		order := []string{"between_jobs", "startup", "off", "continuous_forward"}
 		o.app.mu.Lock()
 		next := order[0]
 		for i, m := range order {

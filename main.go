@@ -124,7 +124,7 @@ func (s *AppState) loadSettings() {
 	if _, hasAutoHide := raw["autoHideWhenClosed"]; !hasAutoHide {
 		s.settings.AutoHideWhenClosed = true
 	}
-	if s.settings.TimeSyncMode == "" {
+	if s.settings.TimeSyncMode == "" || s.settings.TimeSyncMode == "external_stops" {
 		s.settings.TimeSyncMode = "between_jobs"
 	}
 	if s.settings.HUDCorner == "" {
@@ -408,16 +408,11 @@ func (s *AppState) tick() bool {
 				return true
 			}
 			// Wheel-Safe protection: NEVER pop the console while driving!
-			// Also strictly require stopped truck for external_stops time resyncs even if Wheel-Safe is toggled off.
-			if s.settings.LiveKeys && s.truckMoving && (wheelSafe || (timeCmd != "" && timeMode == "external_stops")) {
-				if len(weatherCmds) > 0 {
-					s.pendingAutoReason = fmt.Sprintf(
-						"Live update ready (%s) — waiting until truck stops",
-						s.weather.ProfileLabel,
-					)
-				} else {
-					s.pendingAutoReason = "Time resync ready — will apply at next stop"
-				}
+			if s.settings.LiveKeys && wheelSafe && s.truckMoving {
+				s.pendingAutoReason = fmt.Sprintf(
+					"Live update ready (%s) — waiting until truck stops so wheel input isn't interrupted",
+					s.weather.ProfileLabel,
+				)
 				return true
 			}
 			s.pendingAutoReason = ""

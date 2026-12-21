@@ -196,23 +196,6 @@ func TestBetweenJobsTimeSyncLifecycle(t *testing.T) {
 	if cmd := ctrl.PlanTimeCommand("between_jobs", realTime, 1170, false, false); cmd != "" {
 		t.Fatalf("expected no repeat after post-delivery sync, got %q", cmd)
 	}
-
-	// 6. External Contracts (external_stops) mode resyncs even while onJob==true when drift >= 45 min!
-	extCtrl := NewSyncController()
-	realNoon := time.Date(2026, 12, 20, 12, 25, 0, 0, time.UTC)
-	// Drift is only 20 minutes -> skip
-	if cmd := extCtrl.PlanTimeCommand("external_stops", realNoon, 12*60+45, true, false); cmd != "" {
-		t.Fatalf("expected <45m drift to be skipped, got %q", cmd)
-	}
-	// ATS raced ahead to 20:30 (pitch dark!) while real time is 12:25 -> MUST resync!
-	if cmd := extCtrl.PlanTimeCommand("external_stops", realNoon, 20*60+30, true, false); cmd != "g_set_time 12 25" {
-		t.Fatalf("expected external_stops resync when drifted into night, got %q", cmd)
-	}
-	extCtrl.MarkTimeApplied()
-	// Immediate cooldown prevents double-syncing at the same red light
-	if cmd := extCtrl.PlanTimeCommand("external_stops", realNoon, 20*60+30, true, false); cmd != "" {
-		t.Fatalf("expected 3-minute cooldown after external_stops resync, got %q", cmd)
-	}
 }
 
 func TestPatchConfigText(t *testing.T) {
