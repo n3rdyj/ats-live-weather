@@ -632,6 +632,7 @@ func (o *desktopOverlay) paint() {
 	onJob := o.app.telemetry.OnJob
 	demo := o.app.settings.DemoMode
 	liveKeys := o.app.settings.LiveKeys
+	icyActive := o.app.settings.IcyHandlingActive
 	pendingAuto := o.app.pendingAutoReason
 	wRep := o.app.weather
 	upd := o.app.updateInfo
@@ -660,7 +661,11 @@ func (o *desktopOverlay) paint() {
 	weatherLine := "Waiting for truck GPS..."
 	subLine := "Start ATS to load live local weather"
 	if wRep != nil {
-		weatherLine = fmt.Sprintf("%.0f°F  %s  [%s]", wRep.TemperatureF, wRep.Description, wRep.ProfileLabel)
+		profTag := wRep.ProfileLabel
+		if icyActive {
+			profTag += " • ICY"
+		}
+		weatherLine = fmt.Sprintf("%.0f°F  %s  [%s]", wRep.TemperatureF, wRep.Description, profTag)
 		jobTag := "Between Jobs"
 		if onJob {
 			jobTag = "On Delivery"
@@ -922,9 +927,10 @@ func (o *desktopOverlay) renderKey() string {
 			o.app.weather.LocationName, o.app.weather.Category, o.app.weather.TemperatureF,
 			o.app.weather.Description, o.app.weather.LocalTimeStr)
 	}
-	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%v|%v|%s|%s|%s|%s|%.2f|%.2f",
+	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%v|%v|%v|%s|%s|%s|%s|%.2f|%.2f",
 		o.menuOpen, o.app.telemetry.Connected, o.app.telemetry.Paused, o.app.telemetry.OnJob,
 		o.app.settings.DemoMode, o.app.settings.LiveKeys, o.app.settings.WheelSafeStoppedOnly,
+		o.app.settings.IcyHandlingActive,
 		o.app.updateInfo.Available, o.app.updateInfo.LatestVersion,
 		o.app.settings.TimeSyncMode, o.app.pendingAutoReason, wKey, o.app.lat, o.app.lon)
 }

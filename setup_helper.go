@@ -8,8 +8,25 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 )
+
+// HandlingBaseline stores the user's normal dry ATS brake & stability settings from config_local.cfg.
+type HandlingBaseline struct {
+	BrakeIntensity   float64 `json:"brakeIntensity"`
+	TruckStability   float64 `json:"truckStability"`
+	TrailerStability float64 `json:"trailerStability"`
+	Detected         bool    `json:"detected"`
+}
+
+func DefaultHandlingBaseline() HandlingBaseline {
+	return HandlingBaseline{
+		BrakeIntensity:   1.0,
+		TruckStability:   0.5,
+		TrailerStability: 0.5,
+	}
+}
 
 type SetupStatus struct {
 	ConfigPath         string `json:"configPath"`
@@ -33,7 +50,58 @@ var (
 	reSteamLibPath = regexp.MustCompile(`"path"\s+"([^"]+)"`)
 	reDevEnabled   = regexp.MustCompile(`(?m)^\s*uset\s+g_developer\s+"1"`)
 	reConEnabled   = regexp.MustCompile(`(?m)^\s*uset\s+g_console\s+"1"`)
+	reBrakeInt     = regexp.MustCompile(`(?m)^\s*uset\s+g_brake_intensity\s+"([0-9.]+)"`)
+	reTruckStab    = regexp.MustCompile(`(?m)^\s*uset\s+g_truck_stability\s+"([0-9.]+)"`)
+	reTrailerStab  = regexp.MustCompile(`(?m)^\s*uset\s+g_trailer_stability\s+"([0-9.]+)"`)
 )
+
+// ParseATSHandlingConfig extracts dry g_brake_intensity, g_truck_stability, and g_trailer_stability
+// from an ATS profile config_local.cfg so Snow/Ice handling scales from the player's own wheel/pedal setup.
+func ParseATSHandlingConfig(text string) HandlingBaseline {
+	b := DefaultHandlingBaseline()
+	found := false
+	parseFloat := func(re *regexp.Regexp, minV, maxV float64, dst *float64) {
+		if m := re.FindStringSubmatch(text); len(m) == 2 {
+			if v, err := strconv.ParseFloat(m[1], 64); err == nil && v >= minV && v <= maxV {
+				*dst = v
+				found = true
+			}
+		}
+	}
+	parseFloat(reBrakeInt, 0.1, 3.0, &b.BrakeIntensity)
+	parseFloat(reTruckStab, 0.0, 2.0, &b.TruckStability)
+	parseFloat(reTrailerStab, 0.0, 2.0, &b.TrailerStability)
+	b.Detected = found
+	return b
+}
+
+// DetectATSHandlingBaseline finds the most recently modified ATS profile's config_local.cfg
+// and reads the player's current dry braking & stability settings.
+func DetectATSHandlingBaseline() HandlingBaseline {
+	home := detectATSHomeDir()
+	if home == "" {
+		return DefaultHandlingBaseline()
+	}
+	var bestPath string
+	var bestMod int64
+	for _, sub := range []string{"profiles", "steam_profiles"} {
+		matches, _ := filepath.Glob(filepath.Join(home, sub, "*", "config_local.cfg"))
+		for _, p := range matches {
+			if info, err := os.Stat(p); err == nil && info.ModTime().UnixNano() > bestMod {
+				bestMod = info.ModTime().UnixNano()
+				bestPath = p
+			}
+		}
+	}
+	if bestPath == "" {
+		return DefaultHandlingBaseline()
+	}
+	data, err := os.ReadFile(bestPath)
+	if err != nil {
+		return DefaultHandlingBaseline()
+	}
+	return ParseATSHandlingConfig(string(data))
+}
 
 func detectATSHomeDir() string {
 	home, err := os.UserHomeDir()

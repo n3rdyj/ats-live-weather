@@ -339,3 +339,57 @@ func TestNWSStationFilteringAndLocation(t *testing.T) {
 		t.Fatalf("unexpected same-city location name: %q", locSame)
 	}
 }
+
+func TestAutomaticSlipperySnowHandling(t *testing.T) {
+	// 1. Parse player's dry baseline from ATS config_local.cfg
+	cfg := "uset g_brake_intensity \"0.60\"\nuset g_truck_stability \"0.40\"\nuset g_trailer_stability \"0.30\"\n"
+	base := ParseATSHandlingConfig(cfg)
+	if !base.Detected || math.Abs(base.BrakeIntensity-0.60) > 0.001 || math.Abs(base.TruckStability-0.40) > 0.001 || math.Abs(base.TrailerStability-0.30) > 0.001 {
+		t.Fatalf("unexpected parsed baseline: %+v", base)
+	}
+
+	// 2. Ice/snow condition detection
+	if !IsIcyWeather("snow", 34.0) {
+		t.Fatal("expected snow category to trigger icy handling")
+	}
+	if !IsIcyWeather("rain", 32.0) {
+		t.Fatal("expected freezing rain (<=33F) to trigger icy handling")
+	}
+	if IsIcyWeather("rain", 45.0) || IsIcyWeather("clear", 15.0) {
+		t.Fatal("expected warm rain or dry cold clear sky NOT to trigger icy handling")
+	}
+
+	ctrl := NewSyncController()
+
+	// 3. Starting in dry weather with wasIcyOnDisk=false must NOT touch player's sliders
+	cmds, icy := ctrl.PlanHandlingCommands(true, false, false, base)
+	if len(cmds) != 0 || icy {
+		t.Fatalf("expected no commands on normal dry startup, got %v (icy=%v)", cmds, icy)
+	}
+
+	// 4. Driving into snow scales down brake & stability proportionally
+	cmds, icy = ctrl.PlanHandlingCommands(true, true, false, base)
+	if !icy || len(cmds) != 3 || cmds[0] != "g_brake_intensity 0.33" || cmds[1] != "g_truck_stability 0.20" || cmds[2] != "g_trailer_stability 0.14" {
+		t.Fatalf("unexpected snow handling commands: %v (icy=%v)", cmds, icy)
+	}
+	ctrl.MarkHandlingApplied(true)
+
+	// 5. Already icy -> no duplicate commands
+	cmds, _ = ctrl.PlanHandlingCommands(true, true, true, base)
+	if len(cmds) != 0 {
+		t.Fatalf("expected no duplicate icy commands, got %v", cmds)
+	}
+
+	// 6. Driving back into dry weather restores exact dry baseline
+	cmds, icy = ctrl.PlanHandlingCommands(true, false, true, base)
+	if icy || len(cmds) != 3 || cmds[0] != "g_brake_intensity 0.60" || cmds[1] != "g_truck_stability 0.40" || cmds[2] != "g_trailer_stability 0.30" {
+		t.Fatalf("unexpected dry restore commands: %v (icy=%v)", cmds, icy)
+	}
+
+	// 7. Quit-during-snowstorm recovery: fresh session starts in dry weather with wasIcyOnDisk=true -> restores dry!
+	freshCtrl := NewSyncController()
+	cmds, icy = freshCtrl.PlanHandlingCommands(true, false, true, base)
+	if icy || len(cmds) != 3 || cmds[0] != "g_brake_intensity 0.60" {
+		t.Fatalf("expected crash/exit recovery dry restore, got %v", cmds)
+	}
+}

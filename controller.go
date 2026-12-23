@@ -34,10 +34,11 @@ type SyncController struct {
 	BetweenJobsTimeSynced bool
 	LastTimeSyncAt        time.Time
 	LastBadWeatherFactor  int // -1 = unset, 0 = locked dry, 1 = locked active rain/snow
+	LastIcyHandling       int // -1 = unset, 0 = dry baseline active, 1 = icy snow handling active
 }
 
 func NewSyncController() *SyncController {
-	return &SyncController{LastBadWeatherFactor: -1}
+	return &SyncController{LastBadWeatherFactor: -1, LastIcyHandling: -1}
 }
 
 func (c *SyncController) ResetSession() {
@@ -47,6 +48,79 @@ func (c *SyncController) ResetSession() {
 	c.BetweenJobsTimeSynced = false
 	c.LastTimeSyncAt = time.Time{}
 	c.LastBadWeatherFactor = -1
+	c.LastIcyHandling = -1
+}
+
+// IsIcyWeather returns true when live conditions warrant slippery snow/ice handling:
+// any snow/flurries/wintry precipitation, or rain/storm at or below 33°F (freezing rain / black ice).
+func IsIcyWeather(category string, tempF float64) bool {
+	if category == "snow" {
+		return true
+	}
+	if (category == "rain" || category == "storm") && tempF <= 33.0 {
+		return true
+	}
+	return false
+}
+
+// ComputeIcyHandling scales the player's own dry ATS braking and stability sliders down
+// proportionally for snow/ice so stopping distances lengthen and trailer sway feels slicker
+// than rain, while clamping safely so brakes never drop to zero.
+func ComputeIcyHandling(base HandlingBaseline) (brake, truck, trailer float64) {
+	if base.BrakeIntensity <= 0 {
+		base = DefaultHandlingBaseline()
+	}
+	brake = base.BrakeIntensity * 0.55
+	if brake < 0.18 {
+		brake = 0.18
+	}
+	truck = base.TruckStability * 0.50
+	if truck < 0.05 {
+		truck = 0.05
+	}
+	trailer = base.TrailerStability * 0.45
+	if trailer < 0.05 {
+		trailer = 0.05
+	}
+	return brake, truck, trailer
+}
+
+// PlanHandlingCommands returns live g_brake_intensity / g_truck_stability / g_trailer_stability
+// commands when transitioning into or out of snow/ice conditions. In dry/warm weather, never
+// touches the player's ATS sliders unless restoring from an active (or previously saved) icy state.
+func (c *SyncController) PlanHandlingCommands(enabled bool, icy bool, wasIcyOnDisk bool, base HandlingBaseline) (cmds []string, targetIcy bool) {
+	if base.BrakeIntensity <= 0 {
+		base = DefaultHandlingBaseline()
+	}
+	wantIcy := enabled && icy
+	if wantIcy {
+		if c.LastIcyHandling == 1 {
+			return nil, true
+		}
+		b, tr, tl := ComputeIcyHandling(base)
+		return []string{
+			fmt.Sprintf("g_brake_intensity %.2f", b),
+			fmt.Sprintf("g_truck_stability %.2f", tr),
+			fmt.Sprintf("g_trailer_stability %.2f", tl),
+		}, true
+	}
+	// Restore dry baseline ONLY if we previously engaged icy handling (either this session or before closing ATS).
+	if c.LastIcyHandling == 1 || (c.LastIcyHandling == -1 && wasIcyOnDisk) {
+		return []string{
+			fmt.Sprintf("g_brake_intensity %.2f", base.BrakeIntensity),
+			fmt.Sprintf("g_truck_stability %.2f", base.TruckStability),
+			fmt.Sprintf("g_trailer_stability %.2f", base.TrailerStability),
+		}, false
+	}
+	return nil, false
+}
+
+func (c *SyncController) MarkHandlingApplied(icy bool) {
+	if icy {
+		c.LastIcyHandling = 1
+	} else {
+		c.LastIcyHandling = 0
+	}
 }
 
 // PlanWeatherCommands returns the sequence of ATS console commands needed to transition

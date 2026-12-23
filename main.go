@@ -29,6 +29,9 @@ type AppSettings struct {
 	WheelSafeStoppedOnly bool                          `json:"wheelSafeStoppedOnly"`
 	HeavyTextureDelay    bool                          `json:"heavyTextureDelay"`
 	AutoHideWhenClosed   bool                          `json:"autoHideWhenClosed"`
+	SlipperySnowHandling bool                          `json:"slipperySnowHandling"`
+	DryHandling          HandlingBaseline              `json:"dryHandling"`
+	IcyHandlingActive    bool                          `json:"icyHandlingActive"`
 	HUDCorner            string                        `json:"hudCorner"`
 	WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
 }
@@ -86,6 +89,8 @@ func newAppState(demoMode, offlineMode bool) *AppState {
 			WheelSafeStoppedOnly: true, // Safe default for steering wheel & pedal rigs
 			HeavyTextureDelay:    true, // Safe extra close settle delay for 8K/16K weather mods
 			AutoHideWhenClosed:   true, // Stay invisible in tray until ATS launches
+			SlipperySnowHandling: true, // Automatic slippery braking/stability in snow & freezing precip
+			DryHandling:          DetectATSHandlingBaseline(),
 			HUDCorner:            "top-left",
 			WeatherProfiles:      DefaultWeatherProfiles(),
 		},
@@ -123,6 +128,12 @@ func (s *AppState) loadSettings() {
 	}
 	if _, hasAutoHide := raw["autoHideWhenClosed"]; !hasAutoHide {
 		s.settings.AutoHideWhenClosed = true
+	}
+	if _, hasSlippery := raw["slipperySnowHandling"]; !hasSlippery {
+		s.settings.SlipperySnowHandling = true
+	}
+	if _, hasDry := raw["dryHandling"]; !hasDry || s.settings.DryHandling.BrakeIntensity <= 0 {
+		s.settings.DryHandling = DetectATSHandlingBaseline()
 	}
 	if s.settings.TimeSyncMode == "" || s.settings.TimeSyncMode == "external_stops" {
 		s.settings.TimeSyncMode = "between_jobs"
@@ -393,9 +404,17 @@ func (s *AppState) tick() bool {
 			now,
 			false,
 		)
+		icyNow := IsIcyWeather(s.weather.Category, s.weather.TemperatureF)
+		handlingCmds, targetIcy := s.controller.PlanHandlingCommands(
+			s.settings.SlipperySnowHandling,
+			icyNow,
+			s.settings.IcyHandlingActive,
+			s.settings.DryHandling,
+		)
 		timeCmd := s.controller.PlanTimeCommand(timeMode, s.weather.LocalTime, frame.GameTimeMinutes, frame.OnJob, false)
 
 		batch := append([]string(nil), weatherCmds...)
+		batch = append(batch, handlingCmds...)
 		if timeCmd != "" {
 			batch = append(batch, timeCmd)
 		}
@@ -434,6 +453,11 @@ func (s *AppState) tick() bool {
 						now,
 					)
 				}
+				if len(handlingCmds) > 0 {
+					s.controller.MarkHandlingApplied(targetIcy)
+					s.settings.IcyHandlingActive = targetIcy
+					s.saveSettings()
+				}
 				if timeCmd != "" {
 					s.controller.MarkTimeApplied()
 				}
@@ -464,6 +488,13 @@ func (s *AppState) TriggerTestProfile(category string) bool {
 		time.Now(),
 		true,
 	)
+	handlingCmds, targetIcy := s.controller.PlanHandlingCommands(
+		s.settings.SlipperySnowHandling,
+		category == "snow",
+		s.settings.IcyHandlingActive,
+		s.settings.DryHandling,
+	)
+	cmds = append(cmds, handlingCmds...)
 	summary := fmt.Sprintf("Manual Test: %s (Weather %d f, Skybox %d)",
 		ProfileDisplayName(category), rule.WeatherIndex, rule.SkyboxIndex)
 	s.addLog(summary)
@@ -484,6 +515,11 @@ func (s *AppState) TriggerTestProfile(category string) bool {
 			s.settings.LockVanillaRain,
 			time.Now(),
 		)
+		if len(handlingCmds) > 0 {
+			s.controller.MarkHandlingApplied(targetIcy)
+			s.settings.IcyHandlingActive = targetIcy
+			s.saveSettings()
+		}
 	} else {
 		s.pendingManual = cmds
 		s.pendingManualSummary = summary
@@ -511,6 +547,14 @@ func (s *AppState) TriggerForceWeather() {
 		time.Now(),
 		true,
 	)
+	icyNow := IsIcyWeather(s.weather.Category, s.weather.TemperatureF)
+	handlingCmds, targetIcy := s.controller.PlanHandlingCommands(
+		s.settings.SlipperySnowHandling,
+		icyNow,
+		s.settings.IcyHandlingActive,
+		s.settings.DryHandling,
+	)
+	cmds = append(cmds, handlingCmds...)
 	summary := fmt.Sprintf("Manual Weather Sync: %s (%.0fF)",
 		s.weather.ProfileLabel, s.weather.TemperatureF)
 	if s.settings.LiveKeys && s.settings.WheelSafeStoppedOnly && s.truckMoving {
@@ -530,6 +574,11 @@ func (s *AppState) TriggerForceWeather() {
 			s.settings.LockVanillaRain,
 			time.Now(),
 		)
+		if len(handlingCmds) > 0 {
+			s.controller.MarkHandlingApplied(targetIcy)
+			s.settings.IcyHandlingActive = targetIcy
+			s.saveSettings()
+		}
 	} else {
 		s.pendingManual = cmds
 		s.pendingManualSummary = summary
@@ -691,6 +740,8 @@ func main() {
 			WheelSafeStoppedOnly *bool                         `json:"wheelSafeStoppedOnly"`
 			HeavyTextureDelay    *bool                         `json:"heavyTextureDelay"`
 			AutoHideWhenClosed   *bool                         `json:"autoHideWhenClosed"`
+			SlipperySnowHandling *bool                         `json:"slipperySnowHandling"`
+			RedetectHandling     bool                          `json:"redetectHandling"`
 			WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
 			ResetProfiles        bool                          `json:"resetProfiles"`
 		}
@@ -746,6 +797,19 @@ func main() {
 		if patch.AutoHideWhenClosed != nil {
 			app.settings.AutoHideWhenClosed = *patch.AutoHideWhenClosed
 			app.addLog(fmt.Sprintf("Auto-Hide HUD when ATS is closed set to %v", *patch.AutoHideWhenClosed))
+		}
+		if patch.SlipperySnowHandling != nil {
+			app.settings.SlipperySnowHandling = *patch.SlipperySnowHandling
+			app.addLog(fmt.Sprintf("Automatic Slippery Snow & Ice Handling set to %v", *patch.SlipperySnowHandling))
+		}
+		if patch.RedetectHandling {
+			if !app.settings.IcyHandlingActive {
+				app.settings.DryHandling = DetectATSHandlingBaseline()
+				app.addLog(fmt.Sprintf("Re-read ATS dry baseline: Brake %.2f / Truck %.2f / Trailer %.2f",
+					app.settings.DryHandling.BrakeIntensity, app.settings.DryHandling.TruckStability, app.settings.DryHandling.TrailerStability))
+			} else {
+				app.addLog("Skipped baseline re-read while icy handling is active (switch to dry weather first).")
+			}
 		}
 		if patch.ResetProfiles {
 			app.settings.WeatherProfiles = DefaultWeatherProfiles()

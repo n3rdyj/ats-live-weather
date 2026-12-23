@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.6.3</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.7</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -301,6 +301,16 @@
         <div class="control-sub">Sets <code>g_bad_weather_factor 0</code> in dry weather (blocks random rain) and <code>1</code> during live rain/snow/storms so precipitation keeps falling while driving.</div>
       </div>
       <button id="lockRainBtn" class="toggle-on" onclick="toggleSetting('lockVanillaRain')">ON</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Automatic Slippery Snow &amp; Ice Handling</strong>
+        <div id="slipperySub" class="control-sub">Automatically scales down braking &amp; truck/trailer stability during Snow or freezing precip (&le;33°F), and restores your exact ATS dry sliders when roads clear.</div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <button id="slipperyBtn" class="toggle-on" onclick="toggleSetting('slipperySnowHandling')">ON (Auto)</button>
+        <button class="secondary" onclick="redetectHandling()" title="Re-read your normal dry sliders from ATS config_local.cfg">Sync Baseline</button>
+      </div>
     </div>
     <div class="control-row">
       <div>
@@ -486,6 +496,11 @@ async function resetProfiles() {
   refresh();
 }
 
+async function redetectHandling() {
+  await postJSON('/api/settings', { redetectHandling: true });
+  refresh();
+}
+
 async function runSetup(url) {
   const resp = await postJSON(url, {});
   if (resp.error) alert(resp.error);
@@ -578,7 +593,7 @@ async function refresh() {
       document.getElementById('wDesc').textContent = w.source
         ? `${w.description} • ${w.source}${w.stationName ? ' (' + w.stationName + ')' : ''}`
         : w.description;
-      document.getElementById('wAts').textContent = `${w.profileLabel} (W:${w.atsWeatherIndex} / Sky:${w.atsSkyboxIndex})`;
+      document.getElementById('wAts').textContent = `${w.profileLabel}${st.settings.icyHandlingActive ? ' • ❄️ ICY ROADS' : ''} (W:${w.atsWeatherIndex} / Sky:${w.atsSkyboxIndex})`;
       document.getElementById('wWind').textContent = `${w.windSpeedMph.toFixed(0)} mph / ${w.cloudCoverPct.toFixed(0)}% clouds`;
       document.getElementById('wPrecip').textContent = `${w.precipitationMm.toFixed(1)} mm`;
       document.getElementById('wUpdated').textContent = w.fetchedAt;
@@ -606,6 +621,15 @@ async function refresh() {
     setBtn('demoBtn', st.settings.demoMode, 'ON (Simulating)', 'OFF');
     setBtn('skyboxBtn', st.settings.useSkyboxControl, 'ON', 'OFF');
     setBtn('lockRainBtn', st.settings.lockVanillaRain, 'ON', 'OFF');
+    setBtn('slipperyBtn', st.settings.slipperySnowHandling, st.settings.icyHandlingActive ? 'ON (❄️ ICY ACTIVE)' : 'ON (Auto)', 'OFF');
+    if (st.settings.dryHandling && st.settings.dryHandling.brakeIntensity > 0) {
+      const dh = st.settings.dryHandling;
+      const ib = Math.max(0.18, dh.brakeIntensity * 0.55).toFixed(2);
+      const itr = Math.max(0.05, dh.truckStability * 0.50).toFixed(2);
+      const itl = Math.max(0.05, dh.trailerStability * 0.45).toFixed(2);
+      document.getElementById('slipperySub').textContent =
+        `Dry baseline (Brake ${dh.brakeIntensity.toFixed(2)} / Truck ${dh.truckStability.toFixed(2)} / Trailer ${dh.trailerStability.toFixed(2)}) → Snow/Ice (${ib} / ${itr} / ${itl}). Restores automatically on dry/warm roads.`;
+    }
     setBtn('instantBtn', st.settings.instantTransition, 'Instant (f)', 'Gradual (i)');
     setBtn('autoStartBtn', !!st.autoStart, 'ON (Auto-Start)', 'OFF');
     setBtn('autoHideBtn', st.settings.autoHideWhenClosed, 'ON (Auto-Hide)', 'OFF (Always Visible)');
