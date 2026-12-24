@@ -305,14 +305,15 @@ func (o *desktopOverlay) shouldShowHUD() bool {
 	if o.menuOpen {
 		return true
 	}
-	if o.userHidden {
-		return false
-	}
 	o.app.mu.Lock()
 	autoHide := o.app.settings.AutoHideWhenClosed
+	hidePC := o.app.settings.HidePCHUD
 	connected := o.app.telemetry.Connected
 	demo := o.app.settings.DemoMode
 	o.app.mu.Unlock()
+	if hidePC {
+		return false
+	}
 	if autoHide && !connected && !demo {
 		return false
 	}
@@ -400,12 +401,17 @@ func (o *desktopOverlay) toggleMenu() {
 }
 
 func (o *desktopOverlay) toggleHUD() {
+	o.app.mu.Lock()
 	if o.showingNow {
 		o.userHidden = true
+		o.app.settings.HidePCHUD = true
 		o.menuOpen = false
 	} else {
 		o.userHidden = false
+		o.app.settings.HidePCHUD = false
 	}
+	o.app.saveSettings()
+	o.app.mu.Unlock()
 	o.hoverID = ""
 	o.updateWindowGeometry()
 }

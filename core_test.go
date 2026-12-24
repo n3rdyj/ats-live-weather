@@ -393,3 +393,32 @@ func TestAutomaticSlipperySnowHandling(t *testing.T) {
 		t.Fatalf("expected crash/exit recovery dry restore, got %v", cmds)
 	}
 }
+
+func TestTabletQRCodeAndLANServer(t *testing.T) {
+	url := "http://192.168.1.50:8766/tablet"
+	grid, err := EncodeQRMatrix(url)
+	if err != nil {
+		t.Fatalf("EncodeQRMatrix failed: %v", err)
+	}
+	n := len(grid)
+	// 31 bytes fits in Version 3 (29x29) at EC Level M (capacity 44 bytes)
+	if n != 29 {
+		t.Fatalf("expected 29x29 Version 3 QR for %d-byte URL, got %dx%d", len(url), n, n)
+	}
+	// Verify top-left finder center (3,3) is dark and dark module (8, n-8) is dark
+	if !grid[3][3] || !grid[n-8][8] {
+		t.Fatalf("QR finder/dark-module sanity check failed")
+	}
+
+	svg, err := RenderQRSVG(url)
+	if err != nil || !strings.HasPrefix(svg, "<svg ") || !strings.Contains(svg, `viewBox="0 0 37 37"`) {
+		t.Fatalf("unexpected QR SVG output: err=%v len=%d", err, len(svg))
+	}
+
+	// Verify LANServerManager Info returns clean URLs even when disabled (0% LAN sockets opened)
+	mgr := NewLANServerManager(nil)
+	info := mgr.Info(false, "http://127.0.0.1:48270")
+	if info.Running || info.LocalURL != "http://127.0.0.1:48270/tablet" {
+		t.Fatalf("unexpected disabled tablet info: %+v", info)
+	}
+}

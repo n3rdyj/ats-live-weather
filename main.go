@@ -18,6 +18,29 @@ import (
 //go:embed ui.html
 var embeddedUI string
 
+//go:embed tablet.html
+var embeddedTabletUI string
+
+const tabletPWAManifest = `{
+  "name": "ATS Live Weather",
+  "short_name": "ATS Weather",
+  "start_url": "/tablet",
+  "display": "standalone",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}`
+
+const tabletIconSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#0b1220"/>
+  <circle cx="64" cy="64" r="46" fill="none" stroke="#1e3a5f" stroke-width="4"/>
+  <circle cx="64" cy="64" r="28" fill="none" stroke="#1e3a5f" stroke-width="3"/>
+  <path d="M64 18 A46 46 0 0 1 110 64 L64 64 Z" fill="rgba(56,189,248,0.28)"/>
+  <polygon points="64,34 84,88 64,76 44,88" fill="#38bdf8" stroke="#e0f2fe" stroke-width="3" stroke-linejoin="round"/>
+</svg>`
+
 type AppSettings struct {
 	LiveKeys             bool                          `json:"liveKeys"`
 	DemoMode             bool                          `json:"demoMode"`
@@ -32,6 +55,8 @@ type AppSettings struct {
 	SlipperySnowHandling bool                          `json:"slipperySnowHandling"`
 	DryHandling          HandlingBaseline              `json:"dryHandling"`
 	IcyHandlingActive    bool                          `json:"icyHandlingActive"`
+	TabletMode           bool                          `json:"tabletMode"`
+	HidePCHUD            bool                          `json:"hidePcHud"`
 	HUDCorner            string                        `json:"hudCorner"`
 	WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
 }
@@ -49,8 +74,11 @@ type AppState struct {
 	prevCoordAt          time.Time
 	hasPrevCoord         bool
 	truckSpeedMph        float64
+	truckHeadingDeg      float64
 	truckMoving          bool
 	weather              *WeatherReport
+	lanServer            *LANServerManager
+	localBaseURL         string
 	lastFetchAt          time.Time
 	lastLat              float64
 	lastLon              float64
@@ -230,12 +258,22 @@ func (s *AppState) updateMotionLocked(frame TelemetryFrame, demoMode bool, now t
 	if s.hasPrevCoord {
 		dt := now.Sub(s.prevCoordAt).Seconds()
 		if dt >= 0.4 {
-			distMeters := math.Hypot(frame.X-s.prevCoordX, frame.Z-s.prevCoordZ)
+			dx := frame.X - s.prevCoordX
+			dz := frame.Z - s.prevCoordZ
+			distMeters := math.Hypot(dx, dz)
 			mps := distMeters / dt
 			// Ignore huge teleports (fast travel / garage jump > 200 m/s)
 			if mps < 200.0 {
 				s.truckSpeedMph = mps * 2.23694
 				s.truckMoving = s.truckSpeedMph >= 1.2
+				// Update live compass heading (ATS +X = East, -Z = North) when actually moving.
+				if distMeters >= 1.5 {
+					hdg := math.Atan2(dx, -dz) * 180.0 / math.Pi
+					if hdg < 0 {
+						hdg += 360.0
+					}
+					s.truckHeadingDeg = hdg
+				}
 			}
 			s.prevCoordX = frame.X
 			s.prevCoordZ = frame.Z
@@ -700,14 +738,48 @@ func main() {
 	app.startLoop()
 
 	mux := http.NewServeMux()
+	app.lanServer = NewLANServerManager(mux)
+
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(embeddedUI))
 	})
 
+	mux.HandleFunc("/tablet", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(embeddedTabletUI))
+	})
+
+	mux.HandleFunc("/manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/manifest+json")
+		_, _ = w.Write([]byte(tabletPWAManifest))
+	})
+
+	mux.HandleFunc("/icon.svg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		_, _ = w.Write([]byte(tabletIconSVG))
+	})
+
+	mux.HandleFunc("/api/tablet-qr.svg", func(w http.ResponseWriter, r *http.Request) {
+		app.mu.Lock()
+		tEnabled := app.settings.TabletMode
+		base := app.localBaseURL
+		app.mu.Unlock()
+		info := app.lanServer.Info(tEnabled, base)
+		svg, err := RenderQRSVG(info.PrimaryURL)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(svg))
+	})
+
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		app.mu.Lock()
 		setupSt, autoStart := app.getSetupCachedLocked()
+		tInfo := app.lanServer.Info(app.settings.TabletMode, app.localBaseURL)
 		payload := map[string]any{
 			"version":           AppVersion,
 			"settings":          app.settings,
@@ -715,12 +787,15 @@ func main() {
 			"lat":               app.lat,
 			"lon":               app.lon,
 			"truckSpeedMph":     app.truckSpeedMph,
+			"truckHeadingDeg":   app.truckHeadingDeg,
 			"truckMoving":       app.truckMoving,
 			"weather":           app.weather,
+			"tablet":            tInfo,
 			"setup":             setupSt,
 			"autoStart":         autoStart,
 			"update":            app.updateInfo,
 			"pendingCommands":   app.pendingManual,
+			"pendingManual":     app.pendingManualSummary,
 			"pendingAutoReason": app.pendingAutoReason,
 			"logs":              app.logs,
 		}
@@ -741,6 +816,8 @@ func main() {
 			HeavyTextureDelay    *bool                         `json:"heavyTextureDelay"`
 			AutoHideWhenClosed   *bool                         `json:"autoHideWhenClosed"`
 			SlipperySnowHandling *bool                         `json:"slipperySnowHandling"`
+			TabletMode           *bool                         `json:"tabletMode"`
+			HidePCHUD            *bool                         `json:"hidePcHud"`
 			RedetectHandling     bool                          `json:"redetectHandling"`
 			WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
 			ResetProfiles        bool                          `json:"resetProfiles"`
@@ -801,6 +878,28 @@ func main() {
 		if patch.SlipperySnowHandling != nil {
 			app.settings.SlipperySnowHandling = *patch.SlipperySnowHandling
 			app.addLog(fmt.Sprintf("Automatic Slippery Snow & Ice Handling set to %v", *patch.SlipperySnowHandling))
+		}
+		if patch.TabletMode != nil {
+			want := *patch.TabletMode
+			if err := app.lanServer.SetEnabled(want); err != nil {
+				app.addLog(fmt.Sprintf("Tablet Wi-Fi broadcast error: %v", err))
+			} else {
+				app.settings.TabletMode = want
+				if want {
+					tInfo := app.lanServer.Info(true, app.localBaseURL)
+					app.addLog("Enabled Tablet / Phone Wi-Fi Companion at " + tInfo.PrimaryURL)
+				} else {
+					app.addLog("Disabled Tablet / Phone Wi-Fi broadcast (0% LAN overhead).")
+				}
+			}
+		}
+		if patch.HidePCHUD != nil {
+			app.settings.HidePCHUD = *patch.HidePCHUD
+			if *patch.HidePCHUD {
+				app.addLog("Hid PC Screen HUD (tablet/monitor-only display mode).")
+			} else {
+				app.addLog("Restored PC Screen HUD.")
+			}
 		}
 		if patch.RedetectHandling {
 			if !app.settings.IcyHandlingActive {
@@ -986,6 +1085,17 @@ func main() {
 	}
 
 	url := "http://" + ln.Addr().String()
+	app.mu.Lock()
+	app.localBaseURL = url
+	startTabletLAN := app.settings.TabletMode
+	app.mu.Unlock()
+	if startTabletLAN {
+		if err := app.lanServer.SetEnabled(true); err != nil {
+			app.mu.Lock()
+			app.addLog(fmt.Sprintf("Tablet Wi-Fi auto-start error: %v", err))
+			app.mu.Unlock()
+		}
+	}
 	fmt.Println("==========================================")
 	fmt.Println("  ATS Live Weather " + AppVersion + " is running!")
 	fmt.Println("  Dashboard:", url)
