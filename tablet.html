@@ -568,15 +568,15 @@
           <div class="cb-row">
             <label class="cb-lbl" for="cbNeuralSelect">🎙️ Voice &amp; Accent (Real Male / Female / UK / Scottish)</label>
             <select id="cbNeuralSelect" class="cb-select" onchange="onCBNeuralVoiceChange()">
-              <option value="ryan">🇺🇸 Ryan — US Male (Deep Dispatcher)</option>
+              <option value="ryan_hq">🇺🇸 Ryan HD — US Male (Deep Dispatcher)</option>
+              <option value="hfc_male">🇺🇸 HFC Male — US Male (Warm Natural)</option>
               <option value="joe">🇺🇸 Joe — US Male (Veteran Trucker)</option>
-              <option value="bryce">🇺🇸 Bryce — US Male (Crisp Co-Pilot)</option>
-              <option value="amy">🇺🇸 Amy — US Female (Warm Navigator)</option>
-              <option value="kristin">🇺🇸 Kristin — US Female (Radio Dispatch)</option>
+              <option value="lessac_hq">🇺🇸 Lessac HD — US Female (Studio Clear)</option>
+              <option value="hfc_female">🇺🇸 HFC Female — US Female (Warm Natural)</option>
+              <option value="cori_hq">🇬🇧 Cori HD — British Female (Studio UK)</option>
               <option value="alan">🇬🇧 Alan — British Male (UK Dispatch)</option>
               <option value="northern_uk">🇬🇧 Northern UK — British Male (Rugged)</option>
               <option value="alba">🏴󠁧󠁢󠁳󠁣󠁴󠁿 Alba — Scottish Female (UK Accent)</option>
-              <option value="cori">🇬🇧 Cori — British Female (Clear UK)</option>
             </select>
           </div>
           <div class="cb-row">
@@ -737,7 +737,7 @@ let cbPrefs = {
   output: 'device',      // device | pc | both
   radioFx: true,
   persona: 'dispatcher', // dispatcher | trucker | copilot | storm
-  voiceId: 'ryan',       // neural voice catalog ID
+  voiceId: 'ryan_hq',    // neural voice catalog ID (or custom:<stem>)
   tone: 'normal',        // deep | normal | bright
   alertWeather: true,
   alertIce: true,
@@ -803,7 +803,7 @@ async function loadNeuralVoices(force) {
     const list = data.neuralVoices || [];
     const sel = document.getElementById('cbNeuralSelect');
     if (!sel || list.length === 0) return;
-    const flags = { US: '🇺🇸', UK: '🇬🇧', SCO: '🏴󠁧󠁢󠁳󠁣󠁴󠁿', AU: '🇦🇺' };
+    const flags = { US: '🇺🇸', UK: '🇬🇧', SCO: '🏴󠁧󠁢󠁳󠁣󠁴󠁿', AU: '🇦🇺', CUSTOM: '📁' };
     sel.innerHTML = '';
     for (const v of list) {
       const opt = document.createElement('option');

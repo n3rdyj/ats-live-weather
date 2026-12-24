@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.7</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.8</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -455,20 +455,20 @@
     </div>
     <div class="control-row">
       <div>
-        <strong>Studio Neural Voice, Persona &amp; Pitch Tone</strong>
-        <div id="cbDlSub" class="control-sub">9 real male/female/British/Scottish neural voices — auto-downloaded once (~60 MB) into <code>voices/</code>, then 100% offline with real 340–2550 Hz CB walkie-talkie DSP!</div>
+        <strong>Studio Neural Voice (HD), Persona &amp; Pitch Tone</strong>
+        <div id="cbDlSub" class="control-sub">9 HD/natural male, female &amp; UK/Scottish voices — plus drop any custom Piper <code>.onnx</code> + <code>.onnx.json</code> voice into <code>voices/models/</code> to auto-load it!</div>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
         <select id="cbVoiceIdSel" onchange="updatePCSettingCB({voiceId: this.value})">
-          <option value="ryan">🇺🇸 Ryan — US Male (Deep Dispatcher)</option>
+          <option value="ryan_hq">🇺🇸 Ryan HD — US Male (Deep Dispatcher)</option>
+          <option value="hfc_male">🇺🇸 HFC Male — US Male (Warm Natural)</option>
           <option value="joe">🇺🇸 Joe — US Male (Veteran Trucker)</option>
-          <option value="bryce">🇺🇸 Bryce — US Male (Crisp Co-Pilot)</option>
-          <option value="amy">🇺🇸 Amy — US Female (Warm Navigator)</option>
-          <option value="kristin">🇺🇸 Kristin — US Female (Radio Dispatch)</option>
+          <option value="lessac_hq">🇺🇸 Lessac HD — US Female (Studio Clear)</option>
+          <option value="hfc_female">🇺🇸 HFC Female — US Female (Warm Natural)</option>
+          <option value="cori_hq">🇬🇧 Cori HD — British Female (Studio UK)</option>
           <option value="alan">🇬🇧 Alan — British Male (UK Dispatch)</option>
           <option value="northern_uk">🇬🇧 Northern UK — British Male (Rugged)</option>
           <option value="alba">🏴󠁧󠁢󠁳󠁣󠁴󠁿 Alba — Scottish Female (UK Accent)</option>
-          <option value="cori">🇬🇧 Cori — British Female (Clear UK)</option>
         </select>
         <select id="cbPersonaSelect" onchange="updatePCSettingCB({persona: this.value})">
           <option value="dispatcher">🚛 CB Dispatcher</option>
@@ -485,6 +485,8 @@
     </div>
     <div class="btn-row">
       <button class="primary" onclick="testPCVoiceCB('pc')">🔊 Test CB Radio on PC Speakers</button>
+      <button class="secondary" onclick="openVoicesFolder()">📂 Open Custom Voices Folder</button>
+      <button class="secondary" onclick="loadUIWindowsVoices(document.getElementById('cbVoiceIdSel').value)">🔄 Rescan Voices</button>
     </div>
   </div>
 
@@ -878,15 +880,15 @@ async function refresh() {
       document.getElementById('cbPersonaSelect').value = cb.persona || 'dispatcher';
       document.getElementById('cbToneSelect').value = cb.tone || 'normal';
       if (!window._pcVoicesLoaded) {
-        loadUIWindowsVoices(cb.voiceId || 'ryan');
+        loadUIWindowsVoices(cb.voiceId || 'ryan_hq');
       } else {
-        document.getElementById('cbVoiceIdSel').value = cb.voiceId || 'ryan';
+        document.getElementById('cbVoiceIdSel').value = cb.voiceId || 'ryan_hq';
       }
       const dlSub = document.getElementById('cbDlSub');
       if (st.cbAudio && st.cbAudio.downloading && st.cbAudio.status) {
         dlSub.innerHTML = `<span class="badge-warn">⬇️ ${st.cbAudio.status}</span>`;
       } else {
-        dlSub.innerHTML = '9 real male/female/British/Scottish neural voices — auto-downloaded once (~60 MB) into <code>voices/</code>, then 100% offline with real 340–2550 Hz CB walkie-talkie DSP!';
+        dlSub.innerHTML = '9 HD/natural male, female &amp; UK/Scottish voices — plus drop any custom Piper <code>.onnx</code> + <code>.onnx.json</code> voice into <code>voices/models/</code> to auto-load it!';
       }
     }
 
@@ -958,7 +960,7 @@ async function loadUIWindowsVoices(selected) {
     const sel = document.getElementById('cbVoiceIdSel');
     const list = data.neuralVoices || [];
     if (list.length === 0) return;
-    const flags = { US: '🇺🇸', UK: '🇬🇧', SCO: '🏴󠁧󠁢󠁳󠁣󠁴󠁿', AU: '🇦🇺' };
+    const flags = { US: '🇺🇸', UK: '🇬🇧', SCO: '🏴󠁧󠁢󠁳󠁣󠁴󠁿', AU: '🇦🇺', CUSTOM: '📁' };
     sel.innerHTML = '';
     for (const v of list) {
       const opt = document.createElement('option');
@@ -968,6 +970,10 @@ async function loadUIWindowsVoices(selected) {
       sel.appendChild(opt);
     }
   } catch (e) {}
+}
+
+async function openVoicesFolder() {
+  await postJSON('/api/cb/open-voices-folder', {});
 }
 
 async function updatePCSettingCB(patch) {

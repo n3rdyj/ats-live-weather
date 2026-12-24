@@ -101,6 +101,9 @@ func synthesizeWithPiper(piperExe, onnxPath, jsonPath, text, persona string) ([]
 		"--model", onnxPath,
 		"--config", jsonPath,
 		"--length_scale", piperLengthScaleForPersona(persona),
+		"--noise_scale", "0.667",
+		"--noise_w", "0.80",
+		"--sentence_silence", "0.25",
 		"--output_file", wavPath,
 	)
 	cmd.Dir = filepath.Dir(piperExe)

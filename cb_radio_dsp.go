@@ -30,7 +30,7 @@ func DefaultCBVoiceSettings() CBVoiceSettings {
 		Output:       "device",
 		RadioFX:      true,
 		Persona:      "dispatcher",
-		VoiceID:      "ryan",
+		VoiceID:      "ryan_hq",
 		PCVoice:      "",
 		Tone:         "normal",
 		AlertWeather: true,
@@ -186,48 +186,118 @@ func encodeMonoPCM16WAV(samples []float64, sampleRate int) []byte {
 	return out
 }
 
-func resampleLinear(samples []float64, pitchRatio float64) []float64 {
-	if pitchRatio <= 0 || math.Abs(pitchRatio-1.0) < 0.005 || len(samples) < 2 {
+// resampleCubic shifts pitch smoothly using Catmull-Rom 4-point cubic interpolation
+// to avoid linear-resampling metallic aliasing artifacts.
+func resampleCubic(samples []float64, pitchRatio float64) []float64 {
+	if pitchRatio <= 0 || math.Abs(pitchRatio-1.0) < 0.005 || len(samples) < 4 {
 		return samples
 	}
 	outLen := int(math.Round(float64(len(samples)) / pitchRatio))
-	if outLen < 2 {
+	if outLen < 4 {
 		return samples
 	}
 	out := make([]float64, outLen)
-	maxIdx := len(samples) - 1
+	n := len(samples)
+	sampleAt := func(i int) float64 {
+		if i < 0 {
+			return samples[0]
+		}
+		if i >= n {
+			return samples[n-1]
+		}
+		return samples[i]
+	}
 	for i := 0; i < outLen; i++ {
 		pos := float64(i) * pitchRatio
-		idx := int(pos)
-		if idx >= maxIdx {
-			out[i] = samples[maxIdx]
-			continue
-		}
-		frac := pos - float64(idx)
-		out[i] = samples[idx]*(1.0-frac) + samples[idx+1]*frac
+		idx := int(math.Floor(pos))
+		t := pos - float64(idx)
+		y0 := sampleAt(idx - 1)
+		y1 := sampleAt(idx)
+		y2 := sampleAt(idx + 1)
+		y3 := sampleAt(idx + 2)
+		t2 := t * t
+		t3 := t2 * t
+		out[i] = 0.5 * ((2 * y1) +
+			(-y0+y2)*t +
+			(2*y0-5*y1+4*y2-y3)*t2 +
+			(-y0+3*y1-3*y2+y3)*t3)
 	}
 	return out
 }
 
-// ApplyCBRadioDSP transforms a clean PCM16 WAV voice buffer into an authentic
-// walkie-talkie / CB radio transmission (with optional pitch tone shift):
-//   - Optional tone pitch shift ("deep" = 0.91x, "normal" = 1.0x, "bright" = 1.09x)
-//   - 340 Hz – 2550 Hz voice bandpass filter + warm CB speaker overdrive/compression
-//   - 145 ms PTT mic-key click + squelch static burst at the start
-//   - Gentle crackly CB noise floor mixed underneath the voice
-//   - Classic dual-tone CB roger beep (1040 Hz -> 1340 Hz) + 95 ms squelch release tail
+type biquadFilter struct {
+	b0, b1, b2, a1, a2 float64
+	x1, x2, y1, y2     float64
+}
+
+func (f *biquadFilter) process(x float64) float64 {
+	y := f.b0*x + f.b1*f.x1 + f.b2*f.x2 - f.a1*f.y1 - f.a2*f.y2
+	f.x2, f.x1 = f.x1, x
+	f.y2, f.y1 = f.y1, y
+	return y
+}
+
+func newHighPassBiquad(sr float64, freq, q float64) biquadFilter {
+	w0 := 2.0 * math.Pi * freq / sr
+	cosW := math.Cos(w0)
+	alpha := math.Sin(w0) / (2.0 * q)
+	a0 := 1.0 + alpha
+	return biquadFilter{
+		b0: ((1.0 + cosW) / 2.0) / a0,
+		b1: -(1.0 + cosW) / a0,
+		b2: ((1.0 + cosW) / 2.0) / a0,
+		a1: (-2.0 * cosW) / a0,
+		a2: (1.0 - alpha) / a0,
+	}
+}
+
+func newLowPassBiquad(sr float64, freq, q float64) biquadFilter {
+	w0 := 2.0 * math.Pi * freq / sr
+	cosW := math.Cos(w0)
+	alpha := math.Sin(w0) / (2.0 * q)
+	a0 := 1.0 + alpha
+	return biquadFilter{
+		b0: ((1.0 - cosW) / 2.0) / a0,
+		b1: (1.0 - cosW) / a0,
+		b2: ((1.0 - cosW) / 2.0) / a0,
+		a1: (-2.0 * cosW) / a0,
+		a2: (1.0 - alpha) / a0,
+	}
+}
+
+func newPeakingBiquad(sr float64, freq, q, gainDB float64) biquadFilter {
+	A := math.Pow(10.0, gainDB/40.0)
+	w0 := 2.0 * math.Pi * freq / sr
+	cosW := math.Cos(w0)
+	alpha := math.Sin(w0) / (2.0 * q)
+	a0 := 1.0 + alpha/A
+	return biquadFilter{
+		b0: (1.0 + alpha*A) / a0,
+		b1: (-2.0 * cosW) / a0,
+		b2: (1.0 - alpha*A) / a0,
+		a1: (-2.0 * cosW) / a0,
+		a2: (1.0 - alpha/A) / a0,
+	}
+}
+
+// ApplyCBRadioDSP transforms a clean PCM16 WAV voice buffer into a warm, natural
+// cab CB / walkie-talkie transmission without harsh metallic distortion:
+//   - Optional cubic pitch shift ("deep" = 0.94x, "normal" = 1.0x, "bright" = 1.06x)
+//   - True 2nd-order Butterworth 300 Hz – 3200 Hz communication bandpass + 1650 Hz vocal presence
+//   - Smooth RMS-normalized warm soft limiter (1.35x gentle radio compression, zero harsh clipping)
+//   - 130 ms PTT mic-key click + bandpass squelch burst + subtle radio noise bed + classic CB roger beep
 func ApplyCBRadioDSP(rawWAV []byte, radioFX bool, tone string) ([]byte, error) {
 	voice, sr, err := parsePCM16WAV(rawWAV)
 	if err != nil {
 		return rawWAV, err
 	}
 
-	// Apply noticeable tone shift if user picked Deep or Higher tone
+	// Subtle cubic pitch shift if user picked Deep or Higher tone
 	switch tone {
 	case "deep":
-		voice = resampleLinear(voice, 0.91)
+		voice = resampleCubic(voice, 0.94)
 	case "bright":
-		voice = resampleLinear(voice, 1.09)
+		voice = resampleCubic(voice, 1.06)
 	}
 
 	if !radioFX {
@@ -246,60 +316,69 @@ func ApplyCBRadioDSP(rawWAV []byte, radioFX bool, tone string) ([]byte, error) {
 		return (float64(rng)/float64(math.MaxUint32))*2.0 - 1.0
 	}
 
-	// 1. Apply authentic 340 Hz high-pass + 2550 Hz 2-pole low-pass walkie-talkie voice bandpass + warm soft-clip
-	dt := 1.0 / float64(sr)
-	rcHP := 1.0 / (2.0 * math.Pi * 340.0)
-	alphaHP := rcHP / (rcHP + dt)
-	rcLP := 1.0 / (2.0 * math.Pi * 2550.0)
-	alphaLP := dt / (rcLP + dt)
+	// 1. Clean 2nd-order biquad communications bandpass (300 - 3200 Hz) + vocal presence boost
+	srF := float64(sr)
+	hp := newHighPassBiquad(srF, 300.0, 0.707)
+	lp := newLowPassBiquad(srF, 3200.0, 0.707)
+	presence := newPeakingBiquad(srF, 1650.0, 1.2, 3.5)
+	noiseBP := newLowPassBiquad(srF, 2400.0, 0.8)
+	noiseHP := newHighPassBiquad(srF, 450.0, 0.8)
 
 	filtered := make([]float64, len(voice))
-	var hpPrevOut, hpPrevIn, lpPrev, lpPrev2 float64
+	var sumSq float64
 	for i, x := range voice {
-		hp := alphaHP * (hpPrevOut + x - hpPrevIn)
-		hpPrevIn = x
-		hpPrevOut = hp
-
-		lp1 := lpPrev + alphaLP*(hp-lpPrev)
-		lpPrev = lp1
-		lp2 := lpPrev2 + alphaLP*(lp1-lpPrev2)
-		lpPrev2 = lp2
-
-		// Warm CB speaker compression/overdrive + gentle crackly static bed
-		driven := math.Tanh(lp2*3.0) * 0.80
-		n := nextRand()
-		crackle := n * 0.020
-		if math.Abs(n) > 0.985 {
-			crackle *= 3.8
-		}
-		filtered[i] = driven + crackle
+		y := presence.process(lp.process(hp.process(x)))
+		filtered[i] = y
+		sumSq += y * y
 	}
 
-	// 2. Synthesize 145 ms PTT mic-key click + bandpass squelch burst
-	inLen := int(float64(sr) * 0.145)
+	// Normalize speech level cleanly before gentle warm radio compression (1.35x -> zero harsh buzz!)
+	rms := math.Sqrt(sumSq / math.Max(1, float64(len(filtered))))
+	normGain := 1.0
+	if rms > 0.005 {
+		normGain = 0.24 / rms
+		if normGain > 3.0 {
+			normGain = 3.0
+		} else if normGain < 0.5 {
+			normGain = 0.5
+		}
+	}
+	for i, y := range filtered {
+		warm := math.Tanh(y*normGain*1.35) * 0.84
+		// Subtle warm bandpass-filtered CB radio noise bed
+		n := noiseBP.process(noiseHP.process(nextRand()))
+		crackle := n * 0.011
+		if math.Abs(n) > 0.75 {
+			crackle *= 2.0
+		}
+		filtered[i] = warm + crackle
+	}
+
+	// 2. Synthesize 130 ms PTT mic-key click + bandpass squelch burst
+	inLen := int(srF * 0.130)
 	squelchIn := make([]float64, inLen)
-	var sqLP float64
+	sqHP := newHighPassBiquad(srF, 500.0, 0.8)
+	sqLP := newLowPassBiquad(srF, 2600.0, 0.8)
 	for i := 0; i < inLen; i++ {
-		t := float64(i) / float64(sr)
+		t := float64(i) / srF
 		env := math.Sin(math.Pi * float64(i) / float64(inLen))
-		n := nextRand()
-		sqLP += 0.35 * (n - sqLP)
+		n := sqLP.process(sqHP.process(nextRand()))
 		click := 0.0
-		if t < 0.022 {
-			click = math.Sin(2.0*math.Pi*1180.0*t) * (1.0 - t/0.022) * 0.25
+		if t < 0.018 {
+			click = math.Sin(2.0*math.Pi*1150.0*t) * (1.0 - t/0.018) * 0.20
 		}
-		squelchIn[i] = sqLP*env*0.32 + click
+		squelchIn[i] = n*env*0.26 + click
 	}
 
-	// 3. Synthesize classic dual-tone CB roger beep (1040 Hz -> 1340 Hz) + 95 ms squelch tail
-	beepLen := int(float64(sr) * 0.130)
-	tailLen := int(float64(sr) * 0.095)
+	// 3. Synthesize classic dual-tone CB roger beep (1040 Hz -> 1320 Hz) + 85 ms squelch release
+	beepLen := int(srF * 0.125)
+	tailLen := int(srF * 0.085)
 	outTail := make([]float64, beepLen+tailLen)
 	for i := 0; i < beepLen; i++ {
-		t := float64(i) / float64(sr)
+		t := float64(i) / srF
 		freq := 1040.0
 		if t >= 0.055 {
-			freq = 1340.0
+			freq = 1320.0
 		}
 		env := 1.0
 		if i < sr/200 {
@@ -307,17 +386,15 @@ func ApplyCBRadioDSP(rawWAV []byte, radioFX bool, tone string) ([]byte, error) {
 		} else if i > beepLen-sr/150 {
 			env = float64(beepLen-i) / float64(sr/150)
 		}
-		outTail[i] = math.Sin(2.0*math.Pi*freq*t) * 0.22 * env
+		outTail[i] = math.Sin(2.0*math.Pi*freq*t) * 0.18 * env
 	}
-	var tailLP float64
 	for i := 0; i < tailLen; i++ {
 		env := math.Sin(math.Pi * float64(i) / float64(tailLen))
-		n := nextRand()
-		tailLP += 0.35 * (n - tailLP)
-		outTail[beepLen+i] = tailLP * env * 0.28
+		n := sqLP.process(sqHP.process(nextRand()))
+		outTail[beepLen+i] = n * env * 0.22
 	}
 
-	// Stitch: [PTT Squelch In] + [CB Filtered Voice] + [Roger Beep + Squelch Out]
+	// Stitch: [PTT Squelch In] + [Warm CB Filtered Voice] + [Roger Beep + Squelch Out]
 	combined := make([]float64, 0, len(squelchIn)+len(filtered)+len(outTail))
 	combined = append(combined, squelchIn...)
 	combined = append(combined, filtered...)

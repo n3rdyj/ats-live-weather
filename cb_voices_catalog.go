@@ -32,12 +32,20 @@ type NeuralVoiceDef struct {
 
 var neuralVoiceCatalog = []NeuralVoiceDef{
 	{
-		ID:        "ryan",
-		Label:     "Ryan — US Male (Deep Dispatcher)",
+		ID:        "ryan_hq",
+		Label:     "Ryan HD — US Male (Deep Dispatcher)",
 		Accent:    "US",
 		Gender:    "Male",
-		StyleHint: "Deep authoritative American male",
-		RepoPath:  "en/en_US/ryan/medium/en_US-ryan-medium",
+		StyleHint: "High-definition deep American male",
+		RepoPath:  "en/en_US/ryan/high/en_US-ryan-high",
+	},
+	{
+		ID:        "hfc_male",
+		Label:     "HFC Male — US Male (Warm Natural)",
+		Accent:    "US",
+		Gender:    "Male",
+		StyleHint: "Ultra-natural warm American male",
+		RepoPath:  "en/en_US/hfc_male/medium/en_US-hfc_male-medium",
 	},
 	{
 		ID:        "joe",
@@ -48,28 +56,28 @@ var neuralVoiceCatalog = []NeuralVoiceDef{
 		RepoPath:  "en/en_US/joe/medium/en_US-joe-medium",
 	},
 	{
-		ID:        "bryce",
-		Label:     "Bryce — US Male (Crisp Co-Pilot)",
-		Accent:    "US",
-		Gender:    "Male",
-		StyleHint: "Clear modern American male",
-		RepoPath:  "en/en_US/bryce/medium/en_US-bryce-medium",
-	},
-	{
-		ID:        "amy",
-		Label:     "Amy — US Female (Warm Navigator)",
+		ID:        "lessac_hq",
+		Label:     "Lessac HD — US Female (Studio Clear)",
 		Accent:    "US",
 		Gender:    "Female",
-		StyleHint: "Natural clear American female",
-		RepoPath:  "en/en_US/amy/medium/en_US-amy-medium",
+		StyleHint: "High-definition natural American female",
+		RepoPath:  "en/en_US/lessac/high/en_US-lessac-high",
 	},
 	{
-		ID:        "kristin",
-		Label:     "Kristin — US Female (Radio Dispatch)",
+		ID:        "hfc_female",
+		Label:     "HFC Female — US Female (Warm Natural)",
 		Accent:    "US",
 		Gender:    "Female",
-		StyleHint: "Crisp American female dispatcher",
-		RepoPath:  "en/en_US/kristin/medium/en_US-kristin-medium",
+		StyleHint: "Warm natural American female",
+		RepoPath:  "en/en_US/hfc_female/medium/en_US-hfc_female-medium",
+	},
+	{
+		ID:        "cori_hq",
+		Label:     "Cori HD — British Female (Studio UK)",
+		Accent:    "UK",
+		Gender:    "Female",
+		StyleHint: "High-definition British female accent",
+		RepoPath:  "en/en_GB/cori/high/en_GB-cori-high",
 	},
 	{
 		ID:        "alan",
@@ -95,27 +103,58 @@ var neuralVoiceCatalog = []NeuralVoiceDef{
 		StyleHint: "Authentic Scottish female accent",
 		RepoPath:  "en/en_GB/alba/medium/en_GB-alba-medium",
 	},
-	{
-		ID:        "cori",
-		Label:     "Cori — British Female (Clear UK)",
-		Accent:    "UK",
-		Gender:    "Female",
-		StyleHint: "Refined British female accent",
-		RepoPath:  "en/en_GB/cori/medium/en_GB-cori-medium",
-	},
 }
 
 func FindNeuralVoice(id string) (NeuralVoiceDef, bool) {
-	id = strings.TrimSpace(strings.ToLower(id))
-	if id == "" {
-		return neuralVoiceCatalog[0], true // Default: Ryan (US Male)
+	raw := strings.TrimSpace(id)
+	lower := strings.ToLower(raw)
+	if lower == "" {
+		return neuralVoiceCatalog[0], true // Default: Ryan HD (US Male)
+	}
+	// Seamless upgrade aliases from v2.8.7 medium voice IDs to HD models
+	switch lower {
+	case "ryan":
+		lower = "ryan_hq"
+	case "amy":
+		lower = "lessac_hq"
+	case "cori":
+		lower = "cori_hq"
+	case "bryce":
+		lower = "hfc_male"
+	case "kristin":
+		lower = "hfc_female"
 	}
 	for _, v := range neuralVoiceCatalog {
-		if v.ID == id {
+		if v.ID == lower {
 			return v, true
 		}
 	}
+	// Support custom drop-in Piper .onnx voices placed in voices/models/
+	if strings.HasPrefix(raw, "custom:") {
+		base := filepath.Base(strings.TrimPrefix(raw, "custom:"))
+		if base != "" && base != "." && base != ".." {
+			return NeuralVoiceDef{
+				ID:        "custom:" + base,
+				Label:     "Custom: " + formatCustomVoiceName(base),
+				Accent:    "CUSTOM",
+				Gender:    "Voice",
+				Installed: true,
+			}, true
+		}
+	}
 	return neuralVoiceCatalog[0], false
+}
+
+func formatCustomVoiceName(stem string) string {
+	s := strings.ReplaceAll(stem, "_", " ")
+	s = strings.ReplaceAll(s, "-", " ")
+	parts := strings.Fields(s)
+	for i, p := range parts {
+		if len(p) > 0 {
+			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func voicesBaseDir() string {
@@ -123,6 +162,10 @@ func voicesBaseDir() string {
 		return filepath.Join(filepath.Dir(exe), "voices")
 	}
 	return "voices"
+}
+
+func voicesModelsDir() string {
+	return filepath.Join(voicesBaseDir(), "models")
 }
 
 func piperBinaryPath() string {
@@ -133,8 +176,12 @@ func piperBinaryPath() string {
 }
 
 func voiceModelPaths(v NeuralVoiceDef) (onnxPath, jsonPath string) {
-	dir := filepath.Join(voicesBaseDir(), "models")
-	return filepath.Join(dir, v.ID+".onnx"), filepath.Join(dir, v.ID+".onnx.json")
+	dir := voicesModelsDir()
+	stem := v.ID
+	if strings.HasPrefix(stem, "custom:") {
+		stem = filepath.Base(strings.TrimPrefix(stem, "custom:"))
+	}
+	return filepath.Join(dir, stem+".onnx"), filepath.Join(dir, stem+".onnx.json")
 }
 
 func isVoiceInstalled(v NeuralVoiceDef) bool {
@@ -144,12 +191,52 @@ func isVoiceInstalled(v NeuralVoiceDef) bool {
 	return err1 == nil && err2 == nil && st1.Size() > 1024*1024 && st2.Size() > 100
 }
 
-func ListNeuralVoices() []NeuralVoiceDef {
-	out := make([]NeuralVoiceDef, len(neuralVoiceCatalog))
-	for i, v := range neuralVoiceCatalog {
-		v.Installed = isVoiceInstalled(v)
-		out[i] = v
+// ScanCustomVoicesInDir finds any extra Piper .onnx + .onnx.json files dropped into dir
+// (e.g. extra HuggingFace or community Piper voices) excluding built-in catalog IDs.
+func ScanCustomVoicesInDir(dir string) []NeuralVoiceDef {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
 	}
+	builtIn := map[string]bool{}
+	for _, v := range neuralVoiceCatalog {
+		builtIn[strings.ToLower(v.ID)] = true
+	}
+	var custom []NeuralVoiceDef
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".onnx") {
+			continue
+		}
+		stem := e.Name()[:len(e.Name())-len(".onnx")]
+		if builtIn[strings.ToLower(stem)] {
+			continue
+		}
+		onnxPath := filepath.Join(dir, e.Name())
+		jsonPath := onnxPath + ".json"
+		st1, err1 := os.Stat(onnxPath)
+		st2, err2 := os.Stat(jsonPath)
+		if err1 != nil || err2 != nil || st1.Size() < 100*1024 || st2.Size() < 20 {
+			continue
+		}
+		custom = append(custom, NeuralVoiceDef{
+			ID:        "custom:" + stem,
+			Label:     "Custom: " + formatCustomVoiceName(stem),
+			Accent:    "CUSTOM",
+			Gender:    "Voice",
+			StyleHint: "Custom drop-in Piper ONNX voice",
+			Installed: true,
+		})
+	}
+	return custom
+}
+
+func ListNeuralVoices() []NeuralVoiceDef {
+	out := make([]NeuralVoiceDef, 0, len(neuralVoiceCatalog)+4)
+	for _, v := range neuralVoiceCatalog {
+		v.Installed = isVoiceInstalled(v)
+		out = append(out, v)
+	}
+	out = append(out, ScanCustomVoicesInDir(voicesModelsDir())...)
 	return out
 }
 
@@ -340,7 +427,11 @@ func (h *CBAudioHub) EnsureNeuralVoiceReady(voiceID string) (piperPath, onnxPath
 	}
 
 	if !isVoiceInstalled(v) {
-		h.setDownloadStatus(true, fmt.Sprintf("Downloading voice pack: %s (~60 MB, one-time)...", v.Label))
+		if v.RepoPath == "" {
+			h.setDownloadStatus(false, "")
+			return "", "", "", fmt.Errorf("custom voice model %s not found in voices/models/", v.ID)
+		}
+		h.setDownloadStatus(true, fmt.Sprintf("Downloading voice pack: %s (one-time)...", v.Label))
 		h.logf("CB Radio: Downloading neural voice pack %s...", v.Label)
 		onnxURL := piperVoicesBaseURL + v.RepoPath + ".onnx?download=true"
 		jsonURL := piperVoicesBaseURL + v.RepoPath + ".onnx.json?download=true"

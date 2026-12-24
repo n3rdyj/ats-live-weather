@@ -165,7 +165,10 @@ func (c *SyncController) PlanWeatherCommands(
 	}
 
 	flag := "i"
-	if instant {
+	// Exiting rain/snow into dry weather while also setting a dry skybox must use 'f' so
+	// g_set_skybox never cancels a gradual 'i' fade-out and leaves snow/rain falling under dry skies!
+	exitingPrecip := c.HasWeather && (c.LastWeatherIndex%2 == 1) && (atsWeatherIdx%2 == 0)
+	if instant || (exitingPrecip && useSkyboxControl) {
 		flag = "f"
 	}
 

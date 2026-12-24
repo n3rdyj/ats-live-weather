@@ -209,7 +209,9 @@ func (s *AppState) loadSettings() {
 			s.settings.CB.Persona = "dispatcher"
 		}
 		if s.settings.CB.VoiceID == "" {
-			s.settings.CB.VoiceID = "ryan"
+			s.settings.CB.VoiceID = "ryan_hq"
+		} else if v, ok := FindNeuralVoice(s.settings.CB.VoiceID); ok {
+			s.settings.CB.VoiceID = v.ID
 		}
 		if s.settings.CB.Tone == "" {
 			s.settings.CB.Tone = "normal"
@@ -1555,6 +1557,14 @@ func main() {
 		w.Header().Set("Content-Type", "audio/wav")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(wav)
+	})
+
+	mux.HandleFunc("/api/cb/open-voices-folder", func(w http.ResponseWriter, r *http.Request) {
+		dir := voicesModelsDir()
+		_ = os.MkdirAll(dir, 0755)
+		OpenFolder(dir)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "path": dir})
 	})
 
 	mux.HandleFunc("/api/setup/enable-console", func(w http.ResponseWriter, r *http.Request) {

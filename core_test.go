@@ -8,6 +8,8 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -95,10 +97,10 @@ func TestControllerSkyboxCommands(t *testing.T) {
 	}
 	ctrl.MarkWeatherApplied("snow", 1, 2, true, now.Add(5*time.Minute))
 
-	// Transition back OUT of Snow into Clear must drop g_bad_weather_factor back to 0!
+	// Transition back OUT of Snow into Clear must drop g_bad_weather_factor to 0 and use 'f' before skybox so snow stops cleanly!
 	cmds5 := ctrl.PlanWeatherCommands("clear", 0, 1, true, true, false, 2*time.Minute, now.Add(8*time.Minute), false)
-	if len(cmds5) != 3 || cmds5[0] != "g_bad_weather_factor 0" || cmds5[1] != "g_set_weather 0 i" || cmds5[2] != "g_set_skybox 1" {
-		t.Fatalf("expected snow->clear transition to reset g_bad_weather_factor to 0, got: %v", cmds5)
+	if len(cmds5) != 3 || cmds5[0] != "g_bad_weather_factor 0" || cmds5[1] != "g_set_weather 0 f" || cmds5[2] != "g_set_skybox 1" {
+		t.Fatalf("expected snow->clear transition to reset g_bad_weather_factor to 0 and stop snow cleanly with 'f', got: %v", cmds5)
 	}
 }
 
@@ -611,14 +613,33 @@ func TestCBRadioDSPAndMessageFormatting(t *testing.T) {
 		t.Fatalf("unexpected milestone CB message: %q", msgMile)
 	}
 
-	// 2. Neural voice catalog contains distinct US/UK/Scottish male & female voices
+	// 2. Neural voice catalog contains distinct HD/natural US/UK/Scottish male & female voices
+	//    and upgrades legacy v2.8.7 IDs seamlessly
 	voices := ListNeuralVoices()
-	if len(voices) < 8 {
-		t.Fatalf("expected at least 8 curated neural voices, got %d", len(voices))
+	if len(voices) < 9 {
+		t.Fatalf("expected at least 9 curated neural voices, got %d", len(voices))
+	}
+	vRyan, ok := FindNeuralVoice("ryan")
+	if !ok || vRyan.ID != "ryan_hq" {
+		t.Fatalf("expected legacy 'ryan' to upgrade to 'ryan_hq', got %+v ok=%v", vRyan, ok)
 	}
 	vAlan, ok := FindNeuralVoice("alan")
 	if !ok || vAlan.Accent != "UK" || vAlan.Gender != "Male" {
 		t.Fatalf("unexpected Alan voice lookup: %+v ok=%v", vAlan, ok)
+	}
+
+	// 2b. Custom drop-in Piper .onnx + .onnx.json scanner discovers extra user voices cleanly
+	tmpDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(tmpDir, "highway_patrol_dispatch.onnx"), make([]byte, 128*1024), 0644)
+	_ = os.WriteFile(filepath.Join(tmpDir, "highway_patrol_dispatch.onnx.json"), []byte(`{"audio":{"sample_rate":22050}}`), 0644)
+	_ = os.WriteFile(filepath.Join(tmpDir, "incomplete_no_json.onnx"), make([]byte, 128*1024), 0644)
+	customs := ScanCustomVoicesInDir(tmpDir)
+	if len(customs) != 1 || customs[0].ID != "custom:highway_patrol_dispatch" {
+		t.Fatalf("expected 1 valid custom voice, got %+v", customs)
+	}
+	vCustom, ok := FindNeuralVoice(customs[0].ID)
+	if !ok || vCustom.ID != "custom:highway_patrol_dispatch" {
+		t.Fatalf("expected FindNeuralVoice to resolve custom voice, got %+v ok=%v", vCustom, ok)
 	}
 
 	// 3. Pure-Go CB Radio bandpass + pitch shift + PTT squelch + roger beep DSP outputs valid PCM16 WAV
