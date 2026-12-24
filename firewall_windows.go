@@ -13,16 +13,9 @@ var (
 	procShellExecuteW = shell32FW.NewProc("ShellExecuteW")
 )
 
-// AllowTabletFirewallRule triggers a single clean Windows UAC elevation prompt to add
-// an inbound Windows Defender Firewall rule for TCP port 8766 (Private + Public + Domain)
-// so phones and tablets on the same Wi-Fi can reach the Tablet Companion without timeouts.
-func AllowTabletFirewallRule(port int) error {
+func runElevatedNetsh(paramsStr string) error {
 	verb, _ := syscall.UTF16PtrFromString("runas")
 	file, _ := syscall.UTF16PtrFromString("netsh.exe")
-	paramsStr := fmt.Sprintf(
-		`advfirewall firewall add rule name="ATS Live Weather Tablet (TCP %d)" dir=in action=allow protocol=TCP localport=%d remoteip=LocalSubnet profile=any`,
-		port, port,
-	)
 	params, _ := syscall.UTF16PtrFromString(paramsStr)
 
 	ret, _, _ := procShellExecuteW.Call(
@@ -37,4 +30,23 @@ func AllowTabletFirewallRule(port int) error {
 		return fmt.Errorf("Windows UAC prompt was cancelled or declined (code %d)", ret)
 	}
 	return nil
+}
+
+// AllowTabletFirewallRule adds an inbound Windows Defender Firewall rule for TCP port 8766
+// scoped strictly to private RFC1918 home LAN/VLAN ranges (10.x, 172.16-31.x, 192.168.x).
+func AllowTabletFirewallRule(port int) error {
+	paramsStr := fmt.Sprintf(
+		`advfirewall firewall add rule name="ATS Live Weather Tablet (TCP %d)" dir=in action=allow protocol=TCP localport=%d remoteip=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 profile=any`,
+		port, port,
+	)
+	return runElevatedNetsh(paramsStr)
+}
+
+// RemoveTabletFirewallRule cleanly removes the inbound Windows Defender Firewall rule for TCP port 8766.
+func RemoveTabletFirewallRule(port int) error {
+	paramsStr := fmt.Sprintf(
+		`advfirewall firewall delete rule name="ATS Live Weather Tablet (TCP %d)"`,
+		port,
+	)
+	return runElevatedNetsh(paramsStr)
 }

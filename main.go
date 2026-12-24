@@ -78,6 +78,7 @@ type AppState struct {
 	truckMoving          bool
 	weather              *WeatherReport
 	lanServer            *LANServerManager
+	tunnelMgr            *TunnelManager
 	localBaseURL         string
 	lastFetchAt          time.Time
 	lastLat              float64
@@ -740,6 +741,101 @@ func main() {
 	mux := http.NewServeMux()
 	app.lanServer = NewLANServerManager(mux)
 
+	// Isolated Tablet-only handler for the outbound Secure HTTPS Tunnel:
+	// NEVER exposes PC Setup (/), Quit (/api/quit), Firewall, or AutoStart endpoints!
+	tunnelMux := http.NewServeMux()
+	tunnelMux.HandleFunc("/tablet", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(embeddedTabletUI))
+	})
+	tunnelMux.HandleFunc("/manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/manifest+json")
+		_, _ = w.Write([]byte(tabletPWAManifest))
+	})
+	tunnelMux.HandleFunc("/icon.svg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		_, _ = w.Write([]byte(tabletIconSVG))
+	})
+	tunnelMux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		app.mu.Lock()
+		payload := map[string]any{
+			"version":           AppVersion,
+			"settings":          app.settings,
+			"telemetry":         app.telemetry,
+			"lat":               app.lat,
+			"lon":               app.lon,
+			"truckSpeedMph":     app.truckSpeedMph,
+			"truckHeadingDeg":   app.truckHeadingDeg,
+			"truckMoving":       app.truckMoving,
+			"weather":           app.weather,
+			"pendingManual":     app.pendingManualSummary,
+			"pendingAutoReason": app.pendingAutoReason,
+		}
+		app.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(payload)
+	})
+	tunnelMux.HandleFunc("/api/settings", func(w http.ResponseWriter, r *http.Request) {
+		var patch struct {
+			LiveKeys             *bool `json:"liveKeys"`
+			WheelSafeStoppedOnly *bool `json:"wheelSafeStoppedOnly"`
+			HidePCHUD            *bool `json:"hidePcHud"`
+			SlipperySnowHandling *bool `json:"slipperySnowHandling"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&patch)
+		app.mu.Lock()
+		if patch.LiveKeys != nil {
+			wasLive := app.settings.LiveKeys
+			app.settings.LiveKeys = *patch.LiveKeys
+			if *patch.LiveKeys && !wasLive {
+				app.controller.ResetSession()
+			}
+			app.addLog(fmt.Sprintf("Live ATS control set to %v (tablet)", *patch.LiveKeys))
+		}
+		if patch.WheelSafeStoppedOnly != nil {
+			app.settings.WheelSafeStoppedOnly = *patch.WheelSafeStoppedOnly
+			app.addLog(fmt.Sprintf("Wheel-Safe mode set to %v (tablet)", *patch.WheelSafeStoppedOnly))
+		}
+		if patch.HidePCHUD != nil {
+			app.settings.HidePCHUD = *patch.HidePCHUD
+			app.addLog(fmt.Sprintf("PC Screen HUD hidden set to %v (tablet)", *patch.HidePCHUD))
+		}
+		if patch.SlipperySnowHandling != nil {
+			app.settings.SlipperySnowHandling = *patch.SlipperySnowHandling
+			app.addLog(fmt.Sprintf("Snow/Ice Handling set to %v (tablet)", *patch.SlipperySnowHandling))
+		}
+		app.saveSettings()
+		app.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	tunnelMux.HandleFunc("/api/force-weather", func(w http.ResponseWriter, r *http.Request) {
+		app.TriggerForceWeather()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	tunnelMux.HandleFunc("/api/force-time", func(w http.ResponseWriter, r *http.Request) {
+		app.TriggerForceTime()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	tunnelMux.HandleFunc("/api/test-profile", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Category string `json:"category"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		ok := app.TriggerTestProfile(req.Category)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": ok})
+	})
+
+	app.tunnelMgr = NewTunnelManager(tunnelMux, func(msg string) {
+		app.mu.Lock()
+		app.addLog(msg)
+		app.mu.Unlock()
+	})
+	defer app.tunnelMgr.Stop()
+
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(embeddedUI))
@@ -780,6 +876,7 @@ func main() {
 		app.mu.Lock()
 		setupSt, autoStart := app.getSetupCachedLocked()
 		tInfo := app.lanServer.Info(app.settings.TabletMode, app.localBaseURL)
+		tunInfo := app.tunnelMgr.Status()
 		payload := map[string]any{
 			"version":           AppVersion,
 			"settings":          app.settings,
@@ -791,6 +888,7 @@ func main() {
 			"truckMoving":       app.truckMoving,
 			"weather":           app.weather,
 			"tablet":            tInfo,
+			"tunnel":            tunInfo,
 			"setup":             setupSt,
 			"autoStart":         autoStart,
 			"update":            app.updateInfo,
@@ -1047,9 +1145,52 @@ func main() {
 			return
 		}
 		app.mu.Lock()
-		app.addLog(fmt.Sprintf("Added Windows Firewall inbound rule for Tablet Companion (TCP port %d)!", tabletLANPort))
+		app.addLog(fmt.Sprintf("Added Windows Firewall inbound rule for private LANs (TCP port %d)!", tabletLANPort))
 		app.mu.Unlock()
 		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	mux.HandleFunc("/api/setup/remove-tablet-firewall", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := RemoveTabletFirewallRule(tabletLANPort); err != nil {
+			app.mu.Lock()
+			app.addLog("Remove Firewall rule skipped/failed: " + err.Error())
+			app.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		app.mu.Lock()
+		app.addLog(fmt.Sprintf("Removed Windows Firewall inbound rule (TCP port %d).", tabletLANPort))
+		app.mu.Unlock()
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	mux.HandleFunc("/api/tunnel/start", func(w http.ResponseWriter, r *http.Request) {
+		app.tunnelMgr.StartAsync()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(app.tunnelMgr.Status())
+	})
+
+	mux.HandleFunc("/api/tunnel/stop", func(w http.ResponseWriter, r *http.Request) {
+		app.tunnelMgr.Stop()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(app.tunnelMgr.Status())
+	})
+
+	mux.HandleFunc("/api/tunnel-qr.svg", func(w http.ResponseWriter, r *http.Request) {
+		st := app.tunnelMgr.Status()
+		if st.PairURL == "" {
+			http.Error(w, "tunnel not running", http.StatusServiceUnavailable)
+			return
+		}
+		svg, err := RenderQRSVG(st.PairURL)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(svg))
 	})
 
 	mux.HandleFunc("/api/check-update", func(w http.ResponseWriter, r *http.Request) {
@@ -1070,6 +1211,7 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 		go func() {
+			app.tunnelMgr.Stop()
 			time.Sleep(180 * time.Millisecond)
 			RequestAppQuit()
 		}()

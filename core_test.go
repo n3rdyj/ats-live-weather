@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"io"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -420,5 +422,62 @@ func TestTabletQRCodeAndLANServer(t *testing.T) {
 	info := mgr.Info(false, "http://127.0.0.1:48270")
 	if info.Running || info.LocalURL != "http://127.0.0.1:48270/tablet" {
 		t.Fatalf("unexpected disabled tablet info: %+v", info)
+	}
+}
+
+func TestSecureTunnelTokenGuardAndHTTPSQR(t *testing.T) {
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	tm := NewTunnelManager(okHandler, nil)
+	tm.token = generatePairToken()
+	guarded := tm.WrapWithTokenGuard(okHandler)
+
+	// 1. Missing token -> 403 Forbidden
+	rec := httptest.NewRecorder()
+	guarded.ServeHTTP(rec, httptest.NewRequest("GET", "/tablet", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without token, got %d", rec.Code)
+	}
+
+	// 2. Wrong token -> 403 Forbidden
+	rec = httptest.NewRecorder()
+	guarded.ServeHTTP(rec, httptest.NewRequest("GET", "/tablet?k=wrongtoken1234567890", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 with wrong token, got %d", rec.Code)
+	}
+
+	// 3. Valid ?k= token -> 200 OK + HttpOnly Secure cookie set
+	rec = httptest.NewRecorder()
+	guarded.ServeHTTP(rec, httptest.NewRequest("GET", "/tablet?k="+tm.token, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid ?k= token, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Header().Get("Set-Cookie"), pairCookieName+"="+tm.token) {
+		t.Fatalf("expected HttpOnly pairing cookie to be set, got %q", rec.Header().Get("Set-Cookie"))
+	}
+
+	// 4. Valid X-ATS-Pair header -> 200 OK
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/status", nil)
+	req.Header.Set("X-ATS-Pair", tm.token)
+	guarded.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid X-ATS-Pair header, got %d", rec.Code)
+	}
+
+	// 5. Public PWA icon works without token
+	rec = httptest.NewRecorder()
+	guarded.ServeHTTP(rec, httptest.NewRequest("GET", "/icon.svg", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /icon.svg, got %d", rec.Code)
+	}
+
+	// 6. Full Cloudflare Quick Tunnel HTTPS URL + 20-char token encodes cleanly into QR SVG!
+	pairURL := "https://bright-mountain-highway-truck.trycloudflare.com/tablet?k=" + tm.token
+	svg, err := RenderQRSVG(pairURL)
+	if err != nil || !strings.HasPrefix(svg, "<svg ") {
+		t.Fatalf("expected valid QR SVG for %d-char tunnel URL, got err=%v", len(pairURL), err)
 	}
 }

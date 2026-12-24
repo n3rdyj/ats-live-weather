@@ -706,10 +706,27 @@ function toggleAnim() {
   updateMapButtons();
 }
 
+// Preserve optional secure-tunnel pairing token across API calls & reloads
+const urlParams = new URLSearchParams(window.location.search);
+let pairToken = urlParams.get('k') || '';
+try {
+  if (pairToken) {
+    sessionStorage.setItem('ats_lw_pair_k', pairToken);
+  } else {
+    pairToken = sessionStorage.getItem('ats_lw_pair_k') || '';
+  }
+} catch (e) {}
+
+function authHeaders(extra) {
+  const h = Object.assign({}, extra || {});
+  if (pairToken) h['X-ATS-Pair'] = pairToken;
+  return h;
+}
+
 async function postJSON(url, body) {
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(body || {})
   });
   return res.json();
@@ -779,7 +796,12 @@ function fmtAtsClock(mins) {
 
 async function refresh() {
   try {
-    const res = await fetch('/api/status');
+    const res = await fetch('/api/status', { headers: authHeaders() });
+    if (res.status === 403) {
+      document.getElementById('connDot').className = 'dot';
+      document.getElementById('connStatus').textContent = 'Session expired — re-scan QR';
+      return;
+    }
     const st = await res.json();
     state = st;
 

@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.2</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.3</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -362,8 +362,35 @@
     <h2>📱 Tablet / Phone Companion &amp; Live Weather Radar (Optional)</h2>
     <div class="control-row">
       <div>
-        <strong>Broadcast Over Home Wi-Fi (iPad / Android / Phone)</strong>
-        <div class="control-sub">Stays OFF by default (0% LAN overhead). Turn ON to pair a tablet or phone via QR code with live animated NOAA NEXRAD radar &amp; touch controls.</div>
+        <strong>🔒 Secure HTTPS Tunnel (Recommended — Works Across Any VLAN / 5G!)</strong>
+        <div id="tunnelSub" class="control-sub">Outbound encrypted Cloudflare tunnel with a random per-session QR secret token. Zero firewall ports, zero router changes, and zero Chrome "not secure" warnings!</div>
+      </div>
+      <button id="tunnelBtn" class="primary" onclick="toggleTunnel()">Start Secure Tunnel</button>
+    </div>
+    <div id="tunnelPairBox" style="display:none; margin:12px 0; padding:14px; background:rgba(14,165,233,0.08); border:1px solid #0284c7; border-radius:12px;">
+      <div style="display:flex; gap:18px; align-items:center; flex-wrap:wrap;">
+        <div id="tunnelQrWrap" style="background:#fff; padding:8px; border-radius:10px; width:164px; height:164px; flex-shrink:0; display:none;">
+          <img id="tunnelQR" src="" alt="Secure HTTPS QR Code" style="width:100%; height:100%; display:block;">
+        </div>
+        <div style="flex:1; min-width:220px;">
+          <div id="tunnelHeadline" style="font-weight:700; color:var(--accent); font-size:0.98rem;">Starting Secure HTTPS Tunnel...</div>
+          <div id="tunnelUrlRow" style="margin-top:6px; font-family:ui-monospace,monospace; font-size:0.84rem; color:#f8fafc; word-break:break-all; display:none;">
+            <a id="tunnelUrlLink" href="#" target="_blank">--</a>
+          </div>
+          <div class="control-sub" style="margin-top:8px;">
+            <strong>Protected by Per-Session Token:</strong> Only the device that scans this QR code can connect. Closes automatically when you stop the tunnel or quit the app.
+          </div>
+          <div class="control-sub" style="margin-top:6px;">
+            <strong>Full-Screen App Tip:</strong> Once loaded in Safari/Chrome, tap <strong>Add to Home Screen</strong> for a native full-screen app icon with Wake-Lock!
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="control-row">
+      <div>
+        <strong>Direct Local Wi-Fi Broadcast (Same Subnet Only — Port 8766)</strong>
+        <div class="control-sub">Stays OFF by default. Use only if your PC &amp; tablet share the exact same Wi-Fi subnet without VLAN isolation.</div>
       </div>
       <button id="tabletModeBtn" class="secondary" onclick="toggleSetting('tabletMode')">OFF (Local Only)</button>
     </div>
@@ -377,22 +404,17 @@
     <div id="tabletPairBox" style="display:none; margin-top:14px; padding:14px; background:var(--card-2); border:1px solid var(--border); border-radius:12px;">
       <div style="display:flex; gap:18px; align-items:center; flex-wrap:wrap;">
         <div style="background:#fff; padding:8px; border-radius:10px; width:148px; height:148px; flex-shrink:0;">
-          <img id="tabletQR" src="" alt="Tablet QR Code" style="width:100%; height:100%; display:block;">
+          <img id="tabletQR" src="" alt="Local Wi-Fi QR Code" style="width:100%; height:100%; display:block;">
         </div>
         <div style="flex:1; min-width:220px;">
-          <div style="font-weight:700; color:var(--accent); font-size:0.98rem;">Scan with Your iPad, iPhone, or Android Camera</div>
+          <div style="font-weight:700; color:var(--accent); font-size:0.98rem;">Local Wi-Fi QR Code (Same Subnet)</div>
           <div style="margin-top:6px; font-family:ui-monospace,monospace; font-size:0.9rem; color:#f8fafc; word-break:break-all;">
             <a id="tabletUrlLink" href="#" target="_blank">--</a>
           </div>
           <div id="tabletAltUrls" class="control-sub" style="margin-top:4px; display:none;"></div>
           <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-            <button id="fwBtn" class="primary" onclick="allowFirewall()">🛡️ Allow in Windows Firewall (Port 8766)</button>
-          </div>
-          <div class="control-sub" style="margin-top:8px;">
-            <strong>If your phone times out:</strong> Click <strong>Allow in Windows Firewall</strong> above (accept the Windows Yes prompt), and confirm your phone is on your <strong>home Wi-Fi</strong> (not 5G/cellular or Guest Wi-Fi). Chrome's "not secure" notice is normal for local Wi-Fi—tap <em>Continue to site</em>.
-          </div>
-          <div class="control-sub" style="margin-top:6px;">
-            <strong>Full-Screen App Tip:</strong> Once loaded, tap <strong>Share → Add to Home Screen</strong> (iOS) or <strong>Menu → Add to Home Screen</strong> (Android) for a borderless app icon with Wake-Lock!
+            <button id="fwBtn" class="secondary" onclick="allowFirewall()">🛡️ Allow Private LANs (Port 8766)</button>
+            <button id="fwDelBtn" class="secondary" onclick="removeFirewall()">🧹 Remove Firewall Rule</button>
           </div>
         </div>
       </div>
@@ -553,15 +575,33 @@ async function allowFirewall() {
   try {
     const resp = await postJSON('/api/setup/allow-tablet-firewall', {});
     if (resp.ok) {
-      btn.textContent = '✅ Port 8766 Allowed! Reload Phone Now';
+      btn.textContent = '✅ Private LANs Allowed!';
       btn.className = 'toggle-on';
     } else {
-      btn.textContent = '🛡️ Allow in Windows Firewall (Port 8766)';
+      btn.textContent = '🛡️ Allow Private LANs (Port 8766)';
       alert(resp.error || 'Could not add firewall rule.');
     }
   } catch (e) {
-    btn.textContent = '🛡️ Allow in Windows Firewall (Port 8766)';
+    btn.textContent = '🛡️ Allow Private LANs (Port 8766)';
   }
+  refresh();
+}
+
+async function removeFirewall() {
+  const btn = document.getElementById('fwDelBtn');
+  btn.textContent = 'Removing...';
+  try {
+    const resp = await postJSON('/api/setup/remove-tablet-firewall', {});
+    btn.textContent = resp.ok ? '✅ Firewall Rule Removed' : '🧹 Remove Firewall Rule';
+  } catch (e) {
+    btn.textContent = '🧹 Remove Firewall Rule';
+  }
+  refresh();
+}
+
+async function toggleTunnel() {
+  const active = currentState && currentState.tunnel && currentState.tunnel.enabled;
+  await postJSON(active ? '/api/tunnel/stop' : '/api/tunnel/start', {});
   refresh();
 }
 
@@ -700,6 +740,47 @@ async function refresh() {
     setBtn('heavyTexBtn', st.settings.heavyTextureDelay, 'ON (2s+ Settle)', 'OFF (Fast)');
     setBtn('tabletModeBtn', st.settings.tabletMode, 'ON (Wi-Fi Active)', 'OFF (Local Only)');
     setBtn('hidePcHudBtn', st.settings.hidePcHud, 'PC HUD: Hidden', 'PC HUD: Shown');
+
+    const tun = st.tunnel || { state: 'off' };
+    const tunBtn = document.getElementById('tunnelBtn');
+    const tunBox = document.getElementById('tunnelPairBox');
+    const tunQrWrap = document.getElementById('tunnelQrWrap');
+    const tunUrlRow = document.getElementById('tunnelUrlRow');
+    const tunHead = document.getElementById('tunnelHeadline');
+    if (tun.state === 'running' && tun.pairUrl) {
+      tunBtn.textContent = 'Stop Secure Tunnel';
+      tunBtn.className = 'toggle-on';
+      tunBox.style.display = 'block';
+      tunQrWrap.style.display = 'block';
+      tunUrlRow.style.display = 'block';
+      tunHead.textContent = '✅ Ready! Scan With Any Phone or Tablet (Works Across Any VLAN / 5G)';
+      const tLink = document.getElementById('tunnelUrlLink');
+      if (tLink.href !== tun.pairUrl) {
+        tLink.href = tun.pairUrl;
+        tLink.textContent = tun.publicUrl + '/tablet (token embedded)';
+        document.getElementById('tunnelQR').src = '/api/tunnel-qr.svg?t=' + Date.now();
+      }
+    } else if (tun.state === 'downloading' || tun.state === 'starting') {
+      tunBtn.textContent = tun.state === 'downloading' ? 'Downloading cloudflared...' : 'Connecting...';
+      tunBtn.className = 'secondary';
+      tunBox.style.display = 'block';
+      tunQrWrap.style.display = 'none';
+      tunUrlRow.style.display = 'none';
+      tunHead.textContent = tun.state === 'downloading'
+        ? '⬇️ First-time setup: downloading official cloudflared.exe (~35 MB)...'
+        : '🔒 Opening encrypted outbound HTTPS tunnel...';
+    } else if (tun.state === 'error') {
+      tunBtn.textContent = 'Retry Secure Tunnel';
+      tunBtn.className = 'primary';
+      tunBox.style.display = 'block';
+      tunQrWrap.style.display = 'none';
+      tunUrlRow.style.display = 'none';
+      tunHead.textContent = '⚠️ ' + (tun.error || 'Tunnel error');
+    } else {
+      tunBtn.textContent = 'Start Secure Tunnel';
+      tunBtn.className = 'primary';
+      tunBox.style.display = 'none';
+    }
     const tBox = document.getElementById('tabletPairBox');
     if (st.settings.tabletMode && st.tablet) {
       tBox.style.display = 'block';
