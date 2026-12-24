@@ -20,7 +20,7 @@ func AllowTabletFirewallRule(port int) error {
 	verb, _ := syscall.UTF16PtrFromString("runas")
 	file, _ := syscall.UTF16PtrFromString("netsh.exe")
 	paramsStr := fmt.Sprintf(
-		`advfirewall firewall add rule name="ATS Live Weather Tablet (TCP %d)" dir=in action=allow protocol=TCP localport=%d profile=any`,
+		`advfirewall firewall add rule name="ATS Live Weather Tablet (TCP %d)" dir=in action=allow protocol=TCP localport=%d remoteip=LocalSubnet profile=any`,
 		port, port,
 	)
 	params, _ := syscall.UTF16PtrFromString(paramsStr)

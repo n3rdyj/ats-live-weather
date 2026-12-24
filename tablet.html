@@ -138,8 +138,12 @@
     color: var(--muted);
   }
   .legend-bar {
-    width: 72px; height: 7px; border-radius: 4px;
-    background: linear-gradient(90deg, #38bdf8, #22c55e, #eab308, #f97316, #ef4444, #d946ef);
+    width: 58px; height: 7px; border-radius: 4px;
+    background: linear-gradient(90deg, #4ade80, #22c55e, #facc15, #f97316, #ef4444, #d946ef);
+  }
+  .legend-bar-snow {
+    width: 42px; height: 7px; border-radius: 4px;
+    background: linear-gradient(90deg, #bae6fd, #38bdf8, #3b82f6, #818cf8);
   }
 
   /* Compact Weather Bar docked below map on Phone "Map + HUD" tab */
@@ -336,9 +340,10 @@
           <button id="animBtn" class="map-btn active" onclick="toggleAnim()">⏸</button>
         </div>
         <div class="legend">
-          <span>Light</span>
+          <span>❄️ Snow</span>
+          <div class="legend-bar-snow"></div>
+          <span style="margin-left:4px;">🌧️ Light→Heavy</span>
           <div class="legend-bar"></div>
-          <span>Heavy</span>
         </div>
       </div>
 
@@ -492,12 +497,72 @@ let roadOverlayLayer = null;
 const RADAR_OPACITIES = [0.35, 0.45, 0.65];
 let opacIdx = 1; // default 45%
 
-const RADAR_FRAMES = [
-  { id: 'nexrad-n0q-900913-m45m', label: '-45m' },
-  { id: 'nexrad-n0q-900913-m30m', label: '-30m' },
-  { id: 'nexrad-n0q-900913-m15m', label: '-15m' },
-  { id: 'nexrad-n0q-900913',      label: 'Live' }
+// Fallback IEM NEXRAD frames if RainViewer API is unreachable
+const IEM_FALLBACK_FRAMES = [
+  { url: 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913-m45m/{z}/{x}/{y}.png', label: '-45m' },
+  { url: 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913-m30m/{z}/{x}/{y}.png', label: '-30m' },
+  { url: 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913-m15m/{z}/{x}/{y}.png', label: '-15m' },
+  { url: 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png',      label: 'Live' }
 ];
+let activeRadarFrames = [];
+let radarSourceTag = 'Radar';
+
+function clearRadarLayers() {
+  for (const l of radarLayers) {
+    if (map) map.removeLayer(l);
+  }
+  radarLayers = [];
+  activeRadarFrames = [];
+}
+
+async function loadLiveRadarFrames() {
+  if (!map) return;
+  let frames = [];
+  let srcTag = 'Rain/Snow Radar';
+  try {
+    // RainViewer public API: smoothed (1) + distinct snow colors (1) in NEXRAD palette (color=4)
+    const res = await fetch('https://api.rainviewer.com/public/weather-maps.json');
+    if (res.ok) {
+      const data = await res.json();
+      const host = data.host || 'https://tilecache.rainviewer.com';
+      const past = (data.radar && data.radar.past) ? data.radar.past : [];
+      const recent = past.slice(-5); // Last ~40-50 minutes of crisp animated frames
+      const nowSec = Math.floor(Date.now() / 1000);
+      for (let i = 0; i < recent.length; i++) {
+        const f = recent[i];
+        const minsAgo = Math.max(0, Math.round((nowSec - f.time) / 60));
+        const lbl = (i === recent.length - 1 || minsAgo <= 5) ? 'Live' : `-${minsAgo}m`;
+        frames.push({
+          url: `${host}${f.path}/256/{z}/{x}/{y}/4/1_1.png`,
+          label: lbl
+        });
+      }
+    }
+  } catch (e) {}
+
+  if (frames.length === 0) {
+    const bust = Date.now();
+    frames = IEM_FALLBACK_FRAMES.map(f => ({ url: `${f.url}?t=${bust}`, label: f.label }));
+    srcTag = 'NOAA NEXRAD';
+  }
+
+  clearRadarLayers();
+  activeRadarFrames = frames;
+  radarSourceTag = srcTag;
+  radarIdx = frames.length - 1;
+
+  for (let i = 0; i < frames.length; i++) {
+    const layer = L.tileLayer(frames[i].url, {
+      opacity: (radarOn && i === radarIdx) ? RADAR_OPACITIES[opacIdx] : 0,
+      maxNativeZoom: 7, // RainViewer free public radar native max zoom is 7; Leaflet scales smoothly up to zoom 16!
+      maxZoom: 16,
+      zIndex: 20 + i,
+      className: 'radar-tiles'
+    }).addTo(map);
+    radarLayers.push(layer);
+  }
+  applyRadarFrame();
+}
 
 function setMobileTab(tab) {
   document.body.setAttribute('data-tab', tab);
@@ -553,14 +618,8 @@ function initMap() {
 
   applyBaseMapStyle();
 
-  // Transparent animated 4-frame NOAA NEXRAD radar layered cleanly ON TOP of GPS map
-  for (let i = 0; i < RADAR_FRAMES.length; i++) {
-    const layer = L.tileLayer(
-      `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${RADAR_FRAMES[i].id}/{z}/{x}/{y}.png`,
-      { opacity: i === 3 ? RADAR_OPACITIES[opacIdx] : 0, maxZoom: 14, zIndex: 20 + i, className: 'radar-tiles' }
-    ).addTo(map);
-    radarLayers.push(layer);
-  }
+  // Load smoothed Snow-vs-Rain radar frames (RainViewer smooth=1,snow=1 with NOAA IEM fallback)
+  loadLiveRadarFrames();
 
   map.on('dragstart', () => {
     if (followTruck) {
@@ -579,15 +638,10 @@ function initMap() {
     applyRadarFrame();
   }, 1150);
 
-  // Refresh live radar imagery every 4 minutes
+  // Refresh live radar imagery every 5 minutes
   setInterval(() => {
-    const bust = Date.now();
-    for (let i = 0; i < radarLayers.length; i++) {
-      radarLayers[i].setUrl(
-        `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${RADAR_FRAMES[i].id}/{z}/{x}/{y}.png?t=${bust}`
-      );
-    }
-  }, 240000);
+    loadLiveRadarFrames();
+  }, 300000);
 }
 
 function applyRadarFrame() {
@@ -596,9 +650,10 @@ function applyRadarFrame() {
     radarLayers[i].setOpacity(radarOn && i === radarIdx ? op : 0);
   }
   const lbl = document.getElementById('radarLabel');
+  const frameLbl = (activeRadarFrames[radarIdx] && activeRadarFrames[radarIdx].label) ? activeRadarFrames[radarIdx].label : 'Live';
   lbl.textContent = radarOn
-    ? `📡 NOAA Radar • ${RADAR_FRAMES[radarIdx].label}`
-    : '📡 NOAA Radar • Off';
+    ? `📡 ${radarSourceTag} • ${frameLbl}`
+    : `📡 ${radarSourceTag} • Off`;
 }
 
 function makeTruckIcon(headingDeg) {
