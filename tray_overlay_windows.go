@@ -252,6 +252,7 @@ type desktopOverlay struct {
 	menuOpen      bool
 	hoverID       string
 	lastRenderKey string
+	lastGeomKey   string
 	buttons       []hudButton
 }
 
@@ -320,14 +321,45 @@ func (o *desktopOverlay) shouldShowHUD() bool {
 	return true
 }
 
+func (o *desktopOverlay) hudLayoutSnapshot() (corner string, slim bool, opacity int, hasAlert bool) {
+	o.app.mu.Lock()
+	corner = o.app.settings.HUDCorner
+	slim = o.app.settings.HUDSlimMode
+	opacity = o.app.settings.HUDOpacity
+	if o.app.weather != nil && len(o.app.weather.Alerts) > 0 {
+		hasAlert = true
+	}
+	o.app.mu.Unlock()
+	if corner == "" {
+		corner = "top-left"
+	}
+	if opacity < 60 || opacity > 100 {
+		opacity = 88
+	}
+	return corner, slim, opacity, hasAlert
+}
+
+func (o *desktopOverlay) currentCompactDims(slim bool, hasAlert bool) (int32, int32) {
+	if slim {
+		if hasAlert {
+			return 476, 56
+		}
+		return 476, 36
+	}
+	if hasAlert {
+		return int32(overlayWidth), int32(compactHeight) + 18
+	}
+	return int32(overlayWidth), int32(compactHeight)
+}
+
 func (o *desktopOverlay) currentMenuHeight() int32 {
 	o.app.mu.Lock()
 	avail := o.app.updateInfo.Available
 	o.app.mu.Unlock()
 	if avail {
-		return menuHeight + menuUpdateExtra
+		return menuHeight + 42 + menuUpdateExtra
 	}
-	return menuHeight
+	return menuHeight + 42
 }
 
 func (o *desktopOverlay) updateWindowGeometry() {
@@ -353,22 +385,38 @@ func (o *desktopOverlay) updateWindowGeometry() {
 		return
 	}
 
+	corner, slim, opacity, hasAlert := o.hudLayoutSnapshot()
+	o.lastGeomKey = fmt.Sprintf("%v|%s|%v|%d|%v", o.menuOpen, corner, slim, opacity, hasAlert)
+
+	alphaPct := opacity
+	if o.menuOpen {
+		alphaPct = 96
+	}
+	alphaByte := byte((alphaPct * 255) / 100)
+	procSetLayeredWindowAttrs.Call(o.hwnd, 0, uintptr(alphaByte), lwaAlpha)
+
 	screenW, _, _ := procGetSystemMetrics.Call(smCxScreen)
 	screenH, _, _ := procGetSystemMetrics.Call(smCyScreen)
-	w := int32(overlayWidth)
-	h := int32(compactHeight)
+	w, h := o.currentCompactDims(slim, hasAlert)
 	if o.menuOpen {
+		w = int32(overlayWidth)
 		h = o.currentMenuHeight()
 	}
 
 	x := int32(cornerMargin)
 	y := int32(cornerMargin)
-	switch o.currentCorner() {
+	switch corner {
+	case "top-center":
+		x = (int32(screenW) - w) / 2
+		y = 12
 	case "top-right":
 		x = int32(screenW) - w - cornerMargin
 		y = cornerMargin
 	case "bottom-left":
 		x = cornerMargin
+		y = int32(screenH) - h - cornerMargin - 42
+	case "bottom-center":
+		x = (int32(screenW) - w) / 2
 		y = int32(screenH) - h - cornerMargin - 42
 	case "bottom-right":
 		x = int32(screenW) - w - cornerMargin
@@ -430,6 +478,8 @@ func (o *desktopOverlay) buildMenuButtons() []hudButton {
 	wheel := o.app.settings.WheelSafeStoppedOnly
 	timeMode := o.app.settings.TimeSyncMode
 	corner := o.app.settings.HUDCorner
+	slim := o.app.settings.HUDSlimMode
+	opacity := o.app.settings.HUDOpacity
 	activeCat := ""
 	if o.app.weather != nil {
 		activeCat = o.app.weather.Category
@@ -437,6 +487,9 @@ func (o *desktopOverlay) buildMenuButtons() []hudButton {
 	o.app.mu.Unlock()
 	if corner == "" {
 		corner = "top-left"
+	}
+	if opacity < 60 || opacity > 100 {
+		opacity = 88
 	}
 
 	var btns []hudButton
@@ -539,21 +592,41 @@ func (o *desktopOverlay) buildMenuButtons() []hudButton {
 		},
 	)
 
-	// Footer row (y = 358)
+	// Toggle row 3: Slim Visor Mode & Opacity (y = 346)
+	slimLabel := "Style: Standard HUD"
+	slimBg, slimBorder := colCard, colBorder
+	if slim {
+		slimLabel = "Style: Slim 1-Line"
+		slimBg, slimBorder = colGreenBg, colGreen
+	}
+	btns = append(btns,
+		hudButton{
+			id: "toggle_slim", label: slimLabel,
+			rect: winRect{pad, 346, pad + col2W, 380},
+			bg:   slimBg, fg: colText, border: slimBorder,
+		},
+		hudButton{
+			id: "cycle_opacity", label: fmt.Sprintf("HUD Opacity: %d%%", opacity),
+			rect: winRect{pad + col2W + gap, 346, pad + 2*col2W + gap, 380},
+			bg:   colCard, fg: colText, border: colBorder,
+		},
+	)
+
+	// Footer row (y = 400)
 	btns = append(btns,
 		hudButton{
 			id: "open_web", label: "Web Setup",
-			rect: winRect{pad, 358, pad + col3W, 392},
+			rect: winRect{pad, 400, pad + col3W, 434},
 			bg:   colCard, fg: colAccent, border: colBorder,
 		},
 		hudButton{
 			id: "close_menu", label: "Hide Menu",
-			rect: winRect{pad + col3W + gap, 358, pad + 2*col3W + gap, 392},
+			rect: winRect{pad + col3W + gap, 400, pad + 2*col3W + gap, 434},
 			bg:   colCard, fg: colText, border: colBorder,
 		},
 		hudButton{
 			id: "quit_app", label: "Quit App",
-			rect: winRect{pad + 2*(col3W+gap), 358, pad + 3*col3W + 2*gap, 392},
+			rect: winRect{pad + 2*(col3W+gap), 400, pad + 3*col3W + 2*gap, 434},
 			bg:   colRedBg, fg: colRedText, border: colRedBg,
 		},
 	)
@@ -566,7 +639,7 @@ func (o *desktopOverlay) buildMenuButtons() []hudButton {
 		btns = append(btns, hudButton{
 			id:     "open_update",
 			label:  fmt.Sprintf("Update Available: %s -> Download", upd.LatestVersion),
-			rect:   winRect{pad, 404, int32(overlayWidth) - pad, 438},
+			rect:   winRect{pad, 446, int32(overlayWidth) - pad, 480},
 			bg:     colAccent,
 			fg:     rgb(8, 47, 73),
 			border: colAccent,
@@ -604,9 +677,30 @@ func (o *desktopOverlay) paint() {
 	}
 	defer procEndPaint.Call(o.hwnd, uintptr(unsafe.Pointer(&ps)))
 
-	w := int32(overlayWidth)
-	h := int32(compactHeight)
+	// Snapshot live app state
+	o.app.mu.Lock()
+	conn := o.app.telemetry.Connected
+	paused := o.app.telemetry.Paused
+	onJob := o.app.telemetry.OnJob
+	demo := o.app.settings.DemoMode
+	liveKeys := o.app.settings.LiveKeys
+	icyActive := o.app.settings.IcyHandlingActive
+	slimMode := o.app.settings.HUDSlimMode
+	pendingAuto := o.app.pendingAutoReason
+	wRep := o.app.weather
+	upd := o.app.updateInfo
+	lat, lon := o.app.lat, o.app.lon
+	o.app.mu.Unlock()
+
+	topAlert := ""
+	if wRep != nil && len(wRep.Alerts) > 0 {
+		topAlert = wRep.Alerts[0].Event
+	}
+	hasAlert := topAlert != ""
+
+	w, h := o.currentCompactDims(slimMode, hasAlert)
 	if o.menuOpen {
+		w = int32(overlayWidth)
 		h = o.currentMenuHeight()
 	}
 
@@ -631,19 +725,26 @@ func (o *desktopOverlay) paint() {
 	procFrameRect.Call(memDC, uintptr(unsafe.Pointer(&fullRect)), borderBrush)
 	procDeleteObject.Call(borderBrush)
 
-	// Snapshot live app state
-	o.app.mu.Lock()
-	conn := o.app.telemetry.Connected
-	paused := o.app.telemetry.Paused
-	onJob := o.app.telemetry.OnJob
-	demo := o.app.settings.DemoMode
-	liveKeys := o.app.settings.LiveKeys
-	icyActive := o.app.settings.IcyHandlingActive
-	pendingAuto := o.app.pendingAutoReason
-	wRep := o.app.weather
-	upd := o.app.updateInfo
-	lat, lon := o.app.lat, o.app.lon
-	o.app.mu.Unlock()
+	// Weather-mood color-coded 4px left accent bar
+	accentBarCol := colAccent
+	if hasAlert {
+		accentBarCol = colAmber
+	} else if icyActive || (wRep != nil && wRep.Category == "snow") {
+		accentBarCol = rgb(103, 232, 249) // Frost cyan
+	} else if wRep != nil {
+		switch wRep.Category {
+		case "storm":
+			accentBarCol = rgb(167, 139, 250) // Storm violet
+		case "clear":
+			accentBarCol = rgb(250, 204, 21) // Warm sun gold
+		case "overcast", "fog":
+			accentBarCol = rgb(148, 163, 184) // Cool slate
+		}
+	}
+	barRect := winRect{1, 1, 5, h - 1}
+	barBrush, _, _ := procCreateSolidBrush.Call(uintptr(accentBarCol))
+	procFillRect.Call(memDC, uintptr(unsafe.Pointer(&barRect)), barBrush)
+	procDeleteObject.Call(barBrush)
 
 	dotCol := colAmber
 	statusText := "Waiting for ATS..."
@@ -659,13 +760,9 @@ func (o *desktopOverlay) paint() {
 		}
 	}
 
-	// Status indicator dot + Header
-	fillRoundedBox(memDC, winRect{14, 15, 24, 25}, dotCol, dotCol, 10)
-	drawText(memDC, o.fontTitle, colText, "ATS LIVE WEATHER", winRect{30, 10, 210, 30}, dtLeft|dtSingleLine|dtVCenter)
-	drawText(memDC, o.fontSmall, dotCol, statusText, winRect{200, 10, w - 14, 30}, dtLeft|dtSingleLine|dtVCenter|dtEndEllipsis)
-
 	weatherLine := "Waiting for truck GPS..."
 	subLine := "Start ATS to load live local weather"
+	slimLine := "ATS Live Weather  •  Waiting for truck GPS..."
 	if wRep != nil {
 		profTag := wRep.ProfileLabel
 		if icyActive {
@@ -688,20 +785,44 @@ func (o *desktopOverlay) paint() {
 		if !liveKeys {
 			subLine += "  |  Dry-Run"
 		}
+		slimLine = fmt.Sprintf("%.0f°F %s  •  %s  •  %s", wRep.TemperatureF, wRep.Description, locText, shortTime)
+		if icyActive {
+			slimLine += "  •  ICY"
+		}
 	}
 	if pendingAuto != "" {
 		subLine = "Queued: will apply when truck stops"
 	}
 
-	if !o.menuOpen {
+	if !o.menuOpen && slimMode {
+		// Ultra-slim 1-line Cab Visor HUD (takes less than half the windshield height!)
+		fillRoundedBox(memDC, winRect{13, 13, 23, 23}, dotCol, dotCol, 10)
+		drawText(memDC, o.fontBody, colText, slimLine, winRect{30, 8, w - 12, 28}, dtLeft|dtSingleLine|dtVCenter|dtEndEllipsis)
+		if hasAlert {
+			drawText(memDC, o.fontSmall, colAmber, "ALERT: "+topAlert, winRect{14, 34, w - 12, 52}, dtLeft|dtSingleLine|dtEndEllipsis)
+		}
+	} else if !o.menuOpen {
+		// Status indicator dot + Header
+		fillRoundedBox(memDC, winRect{14, 15, 24, 25}, dotCol, dotCol, 10)
+		drawText(memDC, o.fontTitle, colText, "ATS LIVE WEATHER", winRect{30, 10, 210, 30}, dtLeft|dtSingleLine|dtVCenter)
+		drawText(memDC, o.fontSmall, dotCol, statusText, winRect{200, 10, w - 14, 30}, dtLeft|dtSingleLine|dtVCenter|dtEndEllipsis)
+
 		drawText(memDC, o.fontBody, colAccent, weatherLine, winRect{14, 33, w - 14, 53}, dtLeft|dtSingleLine|dtEndEllipsis)
 		drawText(memDC, o.fontSmall, colMuted, subLine, winRect{14, 52, w - 14, 68}, dtLeft|dtSingleLine|dtEndEllipsis)
-		if upd.Available {
+		if hasAlert {
+			drawText(memDC, o.fontSmall, colAmber, "ALERT: "+topAlert, winRect{14, 68, w - 14, 84}, dtLeft|dtSingleLine|dtEndEllipsis)
+			drawText(memDC, o.fontSmall, rgb(100, 116, 139), "Ctrl+Shift+M: Menu   •   Ctrl+Shift+H: Hide HUD", winRect{14, 85, w - 14, 101}, dtLeft|dtSingleLine)
+		} else if upd.Available {
 			drawText(memDC, o.fontSmall, colAmber, fmt.Sprintf("Update %s available! Press Ctrl+Shift+M to download", upd.LatestVersion), winRect{14, 66, w - 14, 82}, dtLeft|dtSingleLine)
 		} else {
 			drawText(memDC, o.fontSmall, rgb(100, 116, 139), "Ctrl+Shift+M: In-Game Menu   •   Ctrl+Shift+H: Hide HUD", winRect{14, 66, w - 14, 82}, dtLeft|dtSingleLine)
 		}
 	} else {
+		// Status indicator dot + Header
+		fillRoundedBox(memDC, winRect{14, 15, 24, 25}, dotCol, dotCol, 10)
+		drawText(memDC, o.fontTitle, colText, "ATS LIVE WEATHER", winRect{30, 10, 210, 30}, dtLeft|dtSingleLine|dtVCenter)
+		drawText(memDC, o.fontSmall, dotCol, statusText, winRect{200, 10, w - 14, 30}, dtLeft|dtSingleLine|dtVCenter|dtEndEllipsis)
+
 		// Summary box inside expanded menu
 		fillRoundedBox(memDC, winRect{14, 38, w - 14, 102}, colCard, colBorder, 10)
 		drawText(memDC, o.fontBody, colAccent, weatherLine, winRect{24, 46, w - 24, 66}, dtLeft|dtSingleLine|dtEndEllipsis)
@@ -718,10 +839,10 @@ func (o *desktopOverlay) paint() {
 			drawText(memDC, o.fontBody, btn.fg, btn.label, btn.rect, dtCenter|dtVCenter|dtSingleLine)
 		}
 
-		hintY := int32(404)
+		hintY := int32(446)
 		if upd.Available {
-			drawText(memDC, o.fontSmall, colAmber, "After updating, Quit & relaunch app to clear this notice", winRect{14, 442, w - 14, 460}, dtCenter|dtSingleLine)
-			hintY = 462
+			drawText(memDC, o.fontSmall, colAmber, "After updating, Quit & relaunch app to clear this notice", winRect{14, 484, w - 14, 502}, dtCenter|dtSingleLine)
+			hintY = 504
 		}
 		drawText(memDC, o.fontSmall, colMuted, "Hotkeys: Ctrl+Shift+M Menu • H Hide • S Weather • T Time", winRect{14, hintY, w - 14, hintY + 20}, dtCenter|dtSingleLine)
 	}
@@ -779,7 +900,7 @@ func (o *desktopOverlay) handleButtonClick(id string) {
 		o.app.mu.Unlock()
 		procInvalidateRect.Call(o.hwnd, 0, 0)
 	case id == "cycle_corner":
-		corners := []string{"top-left", "top-right", "bottom-left", "bottom-right"}
+		corners := []string{"top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"}
 		o.app.mu.Lock()
 		next := corners[1]
 		for i, c := range corners {
@@ -789,6 +910,27 @@ func (o *desktopOverlay) handleButtonClick(id string) {
 			}
 		}
 		o.app.settings.HUDCorner = next
+		o.app.saveSettings()
+		o.app.mu.Unlock()
+		o.updateWindowGeometry()
+	case id == "toggle_slim":
+		o.app.mu.Lock()
+		o.app.settings.HUDSlimMode = !o.app.settings.HUDSlimMode
+		o.app.saveSettings()
+		o.app.mu.Unlock()
+		o.updateWindowGeometry()
+	case id == "cycle_opacity":
+		opts := []int{70, 85, 95}
+		o.app.mu.Lock()
+		cur := o.app.settings.HUDOpacity
+		next := opts[1]
+		for i, v := range opts {
+			if cur <= v+3 {
+				next = opts[(i+1)%len(opts)]
+				break
+			}
+		}
+		o.app.settings.HUDOpacity = next
 		o.app.saveSettings()
 		o.app.mu.Unlock()
 		o.updateWindowGeometry()
@@ -929,15 +1071,20 @@ func (o *desktopOverlay) renderKey() string {
 	defer o.app.mu.Unlock()
 	wKey := "none"
 	if o.app.weather != nil {
-		wKey = fmt.Sprintf("%s|%s|%.0f|%s|%s",
+		alertTag := ""
+		if len(o.app.weather.Alerts) > 0 {
+			alertTag = o.app.weather.Alerts[0].Event
+		}
+		wKey = fmt.Sprintf("%s|%s|%.0f|%s|%s|%s",
 			o.app.weather.LocationName, o.app.weather.Category, o.app.weather.TemperatureF,
-			o.app.weather.Description, o.app.weather.LocalTimeStr)
+			o.app.weather.Description, o.app.weather.LocalTimeStr, alertTag)
 	}
-	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%v|%v|%v|%s|%s|%s|%s|%.2f|%.2f",
+	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%d|%s|%s|%s|%s|%s|%.2f|%.2f",
 		o.menuOpen, o.app.telemetry.Connected, o.app.telemetry.Paused, o.app.telemetry.OnJob,
 		o.app.settings.DemoMode, o.app.settings.LiveKeys, o.app.settings.WheelSafeStoppedOnly,
-		o.app.settings.IcyHandlingActive,
-		o.app.updateInfo.Available, o.app.updateInfo.LatestVersion,
+		o.app.settings.IcyHandlingActive, o.app.settings.HUDSlimMode,
+		o.app.updateInfo.Available, o.app.settings.HUDOpacity, o.app.settings.HUDCorner,
+		o.app.updateInfo.LatestVersion,
 		o.app.settings.TimeSyncMode, o.app.pendingAutoReason, wKey, o.app.lat, o.app.lon)
 }
 
@@ -956,7 +1103,9 @@ func overlayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmTimer:
 		wantShow := o.shouldShowHUD()
-		if wantShow != o.showingNow {
+		corner, slim, opacity, hasAlert := o.hudLayoutSnapshot()
+		geomKey := fmt.Sprintf("%v|%s|%v|%d|%v", o.menuOpen, corner, slim, opacity, hasAlert)
+		if wantShow != o.showingNow || (wantShow && geomKey != o.lastGeomKey) {
 			o.updateWindowGeometry()
 		}
 		if o.showingNow {

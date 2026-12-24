@@ -54,7 +54,48 @@
     gap: 8px;
     padding: 7px 12px;
     background: var(--panel);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 2px solid var(--border);
+    flex-shrink: 0;
+    transition: border-color 0.4s ease, box-shadow 0.4s ease;
+  }
+  /* Dynamic Weather-Mood Ambient Cab Glow */
+  body[data-mood="snow"] .topbar { border-bottom-color: rgba(103,232,249,0.75); box-shadow: 0 2px 14px rgba(103,232,249,0.16); }
+  body[data-mood="snow"] .weather-strip { border-top-color: rgba(103,232,249,0.65); }
+  body[data-mood="storm"] .topbar { border-bottom-color: rgba(167,139,250,0.85); box-shadow: 0 2px 16px rgba(167,139,250,0.22); }
+  body[data-mood="storm"] .weather-strip { border-top-color: rgba(167,139,250,0.70); }
+  body[data-mood="fog"] .topbar { border-bottom-color: rgba(148,163,184,0.70); }
+  body[data-mood="clear"] .topbar { border-bottom-color: rgba(56,189,248,0.45); }
+  body[data-mood="warn"] .topbar { border-bottom-color: rgba(245,158,11,0.92); box-shadow: 0 2px 16px rgba(245,158,11,0.26); }
+  body[data-mood="warn"] .weather-strip { border-top-color: rgba(245,158,11,0.75); }
+
+  /* Live Official NOAA Alert / High-Profile Crosswind Ticker */
+  .alert-ticker {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 12px;
+    background: linear-gradient(90deg, rgba(245,158,11,0.24), rgba(180,83,9,0.28));
+    border-bottom: 1px solid rgba(245,158,11,0.65);
+    color: #fef3c7;
+    font-size: 0.76rem;
+    font-weight: 800;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  .alert-ticker.severe {
+    background: linear-gradient(90deg, rgba(239,68,68,0.32), rgba(153,27,27,0.38));
+    border-bottom-color: rgba(239,68,68,0.80);
+    color: #fee2e2;
+  }
+  .alert-ticker-txt {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .alert-ticker-more {
+    font-size: 0.68rem;
+    opacity: 0.85;
     flex-shrink: 0;
   }
   .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -133,30 +174,135 @@
     display: flex; justify-content: space-between; align-items: flex-end; gap: 6px; pointer-events: none;
     flex-wrap: wrap;
   }
-  .map-btn-group { display: flex; gap: 5px; pointer-events: auto; flex-wrap: wrap; }
+  .map-btn-group { display: flex; gap: 6px; pointer-events: auto; flex-wrap: wrap; }
   .map-btn {
-    background: rgba(17, 28, 48, 0.92);
-    border: 1px solid var(--border);
+    background: rgba(15, 23, 42, 0.88);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(148, 163, 184, 0.28);
     color: var(--text);
-    border-radius: 9px;
-    padding: 6px 9px;
-    font-size: 0.74rem;
+    border-radius: 10px;
+    padding: 7px 11px;
+    font-size: 0.76rem;
     font-weight: 700;
     cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
   }
   .map-btn:active { transform: scale(0.95); }
-  .map-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(56,189,248,0.20); }
+  .map-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(56,189,248,0.22); }
 
-  .legend {
+  /* Authentic US Highway SPEED LIMIT Sign + Cruise Control Badge */
+  .sign-stack {
+    position: absolute;
+    top: 84px;
+    left: 10px;
+    z-index: 620;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .speed-sign {
+    display: none;
+    width: 54px;
+    background: #f8fafc;
+    color: #0f172a;
+    border: 2px solid #0f172a;
+    border-radius: 7px;
+    padding: 3px 2px 4px;
+    text-align: center;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.52), 0 0 0 2px #f8fafc;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+  }
+  .speed-sign-hdr {
+    font-size: 0.48rem;
+    font-weight: 900;
+    line-height: 1.05;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .speed-sign-val {
+    font-size: 1.42rem;
+    font-weight: 900;
+    line-height: 1.05;
+    margin-top: 1px;
+    font-variant-numeric: tabular-nums;
+  }
+  .speed-sign.over-speed {
+    border-color: #dc2626;
+    box-shadow: 0 0 0 2px #f8fafc, 0 0 18px rgba(239,68,68,0.88);
+    animation: speedPulse 1.1s ease-in-out infinite;
+  }
+  .speed-sign.over-speed .speed-sign-val { color: #b91c1c; }
+  @keyframes speedPulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.06); }
+  }
+  .cruise-pill {
+    display: none;
+    background: rgba(20, 83, 45, 0.94);
+    border: 1.5px solid #22c55e;
+    color: #dcfce7;
+    border-radius: 999px;
+    padding: 3px 8px;
+    font-size: 0.7rem;
+    font-weight: 800;
+    white-space: nowrap;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.45);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Expandable Glassmorphic Map Layers Popover */
+  .layers-popover {
+    display: none;
+    position: absolute;
+    bottom: 52px;
+    left: 10px;
+    z-index: 650;
+    width: min(310px, calc(100vw - 20px));
+    background: rgba(15, 23, 42, 0.94);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(56, 189, 248, 0.38);
+    border-radius: 14px;
+    padding: 11px 12px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.58);
     pointer-events: auto;
-    display: flex; align-items: center; gap: 6px;
-    background: rgba(11, 18, 32, 0.88);
+  }
+  .layers-popover.open { display: block; }
+  .pop-sec { margin-bottom: 9px; }
+  .pop-sec:last-child { margin-bottom: 0; }
+  .pop-lbl {
+    font-size: 0.65rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--muted);
+    margin-bottom: 5px;
+  }
+  .pop-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .pop-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  .pop-btn {
+    background: rgba(23, 37, 61, 0.92);
     border: 1px solid var(--border);
-    border-radius: 9px;
-    padding: 4px 8px;
-    font-size: 0.68rem;
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 4px;
+    font-size: 0.71rem;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: center;
+  }
+  .pop-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(56,189,248,0.20); }
+  .pop-legend {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(148,163,184,0.16);
+    font-size: 0.66rem;
     color: var(--muted);
   }
+  .pop-legend-grp { display: flex; align-items: center; gap: 5px; }
   .legend-bar {
     width: 54px; height: 7px; border-radius: 4px;
     background: linear-gradient(90deg, #4ade80, #22c55e, #facc15, #f97316, #ef4444, #d946ef);
@@ -165,6 +311,87 @@
     width: 38px; height: 7px; border-radius: 4px;
     background: linear-gradient(90deg, #bae6fd, #38bdf8, #3b82f6, #818cf8);
   }
+
+  /* Truck Vitals & Gauge Bars on Status Tab */
+  .vitals-card {
+    display: none;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 13px;
+  }
+  .vital-row { margin-bottom: 10px; }
+  .vital-row:last-child { margin-bottom: 0; }
+  .vital-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.79rem;
+    font-weight: 700;
+    margin-bottom: 5px;
+  }
+  .vital-sub { font-size: 0.72rem; color: var(--muted); font-weight: 600; }
+  .gauge-track {
+    width: 100%;
+    height: 8px;
+    background: #0b1220;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .gauge-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--ok);
+    transition: width 0.35s ease, background-color 0.35s ease;
+  }
+  .gauge-fill.warn { background: var(--warn); }
+  .gauge-fill.danger { background: var(--danger); }
+  .vitals-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .vital-mini {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 10px;
+  }
+  .fuel-badge {
+    display: inline-block;
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 0.7rem;
+    font-weight: 800;
+  }
+  .fuel-badge.ok { background: rgba(34,197,94,0.18); color: #bbf7d0; border: 1px solid var(--ok); }
+  .fuel-badge.warn { background: rgba(245,158,11,0.18); color: #fde68a; border: 1px solid var(--warn); }
+  .fuel-badge.danger { background: rgba(239,68,68,0.22); color: #fecaca; border: 1px solid var(--danger); }
+  .buffer-bar {
+    display: none;
+    margin-top: 9px;
+    padding: 7px 10px;
+    border-radius: 9px;
+    font-size: 0.78rem;
+    font-weight: 700;
+  }
+  .buffer-bar.ok { background: rgba(34,197,94,0.14); border: 1px solid rgba(34,197,94,0.45); color: #bbf7d0; }
+  .buffer-bar.warn { background: rgba(245,158,11,0.16); border: 1px solid rgba(245,158,11,0.55); color: #fde68a; }
+  .buffer-bar.danger { background: rgba(239,68,68,0.18); border: 1px solid rgba(239,68,68,0.60); color: #fecaca; }
+  .alerts-card {
+    display: none;
+    background: rgba(245,158,11,0.12);
+    border: 1px solid rgba(245,158,11,0.55);
+    border-radius: 14px;
+    padding: 12px 13px;
+  }
+  .alerts-card.severe {
+    background: rgba(239,68,68,0.14);
+    border-color: rgba(239,68,68,0.65);
+  }
+  .alert-item { padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
+  .alert-item:last-child { border-bottom: none; padding-bottom: 0; }
+  .alert-item-ev { font-size: 0.84rem; font-weight: 800; color: #fef3c7; }
+  .alerts-card.severe .alert-item-ev { color: #fecaca; }
+  .alert-item-hl { font-size: 0.74rem; color: #e2e8f0; margin-top: 2px; line-height: 1.3; }
 
   /* Slim Full-Width Live Weather Strip docked cleanly under the map */
   .weather-strip {
@@ -381,7 +608,7 @@
 
   /* Narrow Portrait Phones (<= 600px) */
   @media (max-width: 600px) {
-    .status-txt, #wakeChip, #fullChip, .legend { display: none; }
+    .status-txt, #wakeChip, #fullChip { display: none; }
     .strip-job { display: none; }
     .btn-grid-4 { grid-template-columns: repeat(2, 1fr); }
   }
@@ -391,6 +618,10 @@
     .topbar { padding: 4px 10px; }
     .brand-title { font-size: 0.82rem; }
     .chip { padding: 3px 7px; font-size: 0.7rem; }
+    .alert-ticker { padding: 3px 10px; font-size: 0.7rem; }
+    .sign-stack { top: 76px; }
+    .speed-sign { width: 46px; padding: 2px 1px 3px; }
+    .speed-sign-val { font-size: 1.18rem; }
     .weather-strip { padding: 4px 10px; }
     .strip-icon { font-size: 1.25rem; }
     .strip-temp { font-size: 1.15rem; }
@@ -463,6 +694,12 @@
     </div>
   </div>
 
+  <!-- Live Official NOAA Weather Warning / Crosswind Ticker -->
+  <div id="alertTicker" class="alert-ticker" onclick="setActiveTab('details')">
+    <span id="alertTickerTxt" class="alert-ticker-txt"></span>
+    <span class="alert-ticker-more">Details ›</span>
+  </div>
+
   <div class="main">
     <!-- TAB 1: 100% Full-Screen GPS + Transparent Weather Radar -->
     <div class="map-view">
@@ -472,20 +709,43 @@
           <div id="radarLabel" class="map-pill">📡 Rain/Snow Radar • Live</div>
           <div id="gpsPill" class="map-pill">Waiting for ATS GPS...</div>
         </div>
+        <!-- Authentic US Highway Speed Limit Sign + Cruise Badge -->
+        <div class="sign-stack">
+          <div id="speedSign" class="speed-sign">
+            <div class="speed-sign-hdr">SPEED<br>LIMIT</div>
+            <div id="speedSignVal" class="speed-sign-val">65</div>
+          </div>
+          <div id="cruisePill" class="cruise-pill">CC 65</div>
+        </div>
+        <!-- Expandable Glassmorphic Map & Radar Layers Popover -->
+        <div id="layersPopover" class="layers-popover">
+          <div class="pop-sec">
+            <div class="pop-lbl">Map Theme (Auto follows real sunset)</div>
+            <div class="pop-grid-4">
+              <button id="ms_auto" class="pop-btn active" onclick="setMapStyle('auto')">🌓 Auto</button>
+              <button id="ms_night" class="pop-btn" onclick="setMapStyle('night')">🌙 Night</button>
+              <button id="ms_day" class="pop-btn" onclick="setMapStyle('day')">🗺️ Day</button>
+              <button id="ms_sat" class="pop-btn" onclick="setMapStyle('sat')">🛰️ Sat</button>
+            </div>
+          </div>
+          <div class="pop-sec">
+            <div class="pop-lbl">Live Weather Radar Overlay</div>
+            <div class="pop-grid-3">
+              <button id="radarBtn" class="pop-btn active" onclick="toggleRadar()">🌧️ On</button>
+              <button id="opacBtn" class="pop-btn" onclick="cycleRadarOpacity()">45% Opac</button>
+              <button id="animBtn" class="pop-btn active" onclick="toggleAnim()">⏸ Loop</button>
+            </div>
+          </div>
+          <div class="pop-legend">
+            <div class="pop-legend-grp"><span>❄️ Snow</span><div class="legend-bar-snow"></div></div>
+            <div class="pop-legend-grp"><span>🌧️ Rain</span><div class="legend-bar"></div></div>
+          </div>
+        </div>
         <div class="map-controls">
           <div class="map-btn-group">
             <button id="followBtn" class="map-btn active" onclick="toggleFollow()">📍 Follow</button>
             <button id="routeFitBtn" class="map-btn" style="display:none;" onclick="fitRouteBounds()">🛣️ Route</button>
-            <button id="styleBtn" class="map-btn" onclick="cycleMapStyle()">🌙 Night GPS</button>
-            <button id="radarBtn" class="map-btn active" onclick="toggleRadar()">🌧️ Radar</button>
-            <button id="opacBtn" class="map-btn" onclick="cycleRadarOpacity()">45%</button>
-            <button id="animBtn" class="map-btn active" onclick="toggleAnim()">⏸</button>
-          </div>
-          <div class="legend">
-            <span>❄️ Snow</span>
-            <div class="legend-bar-snow"></div>
-            <span style="margin-left:4px;">🌧️ Light→Heavy</span>
-            <div class="legend-bar"></div>
+            <button id="layersBtn" class="map-btn" onclick="toggleLayersPopover()">🎛️ Layers</button>
           </div>
         </div>
       </div>
@@ -598,17 +858,21 @@
           </div>
           <div class="cb-row">
             <div class="cb-lbl">Automatic Radio Callouts</div>
-            <div class="btn-grid-3" style="margin-bottom:0;">
+            <div class="btn-grid-3" style="margin-bottom:7px;">
               <button id="btnCbWeather" class="tbtn on" onclick="toggleCBAlert('weather')">🌦️ Weather</button>
               <button id="btnCbIce" class="tbtn on" onclick="toggleCBAlert('ice')">❄️ Icy Road</button>
               <button id="btnCbMiles" class="tbtn on" onclick="toggleCBAlert('milestones')">🏁 Miles Left</button>
+            </div>
+            <div class="btn-grid-2">
+              <button id="btnCbStates" class="tbtn on" onclick="toggleCBAlert('states')">🗺️ State Line</button>
+              <button id="btnCbWarnings" class="tbtn on" onclick="toggleCBAlert('warnings')">🚨 NWS Alerts</button>
             </div>
           </div>
           <div style="margin-top:10px;">
             <button class="tbtn primary" style="width:100%;" onclick="testCBVoice()">🔊 Test CB Radio Transmission</button>
           </div>
           <div class="cb-hint">
-            Uses real offline neural voices filtered through a <strong>340–2550 Hz walkie-talkie CB bandpass DSP</strong> + PTT squelch &amp; roger-beep, streamed identically to your phone, tablet, or PC speakers! (Each new voice downloads once on your PC in ~10s, then plays offline in ~0.3s.)
+            Uses real offline Piper HD neural voices filtered through a warm <strong>300–3200 Hz biquad CB radio DSP</strong> + PTT squelch &amp; roger-beep, streamed identically to your phone, tablet, or PC speakers!
           </div>
           <audio id="cbPlayer" playsinline preload="none" style="display:none;"></audio>
         </div>
@@ -649,6 +913,11 @@
           </div>
         </div>
 
+        <div id="alertsCard" class="alerts-card">
+          <div class="sec-title" style="color:#fde68a;margin-bottom:6px;">🚨 Official NOAA Active Weather Advisories</div>
+          <div id="alertsList"></div>
+        </div>
+
         <div id="cargoCard" class="cargo-card">
           <div class="cargo-head">
             <div>
@@ -669,6 +938,35 @@
             <div class="metric">
               <div class="metric-lbl">Route ETA</div>
               <div id="cEta" class="metric-val">--</div>
+            </div>
+          </div>
+          <div id="cBufferBar" class="buffer-bar"></div>
+        </div>
+
+        <div id="truckCard" class="vitals-card">
+          <div class="sec-title">🚛 Live Truck Vitals &amp; Fuel Range</div>
+          <div class="vital-row">
+            <div class="vital-head">
+              <span id="vFuelTxt">⛽ Fuel: --</span>
+              <span id="vFuelBadge" class="fuel-badge ok" style="display:none;">Fuel OK</span>
+            </div>
+            <div class="gauge-track"><div id="vFuelBar" class="gauge-fill" style="width:0%"></div></div>
+            <div id="vFuelSub" class="vital-sub" style="margin-top:4px;">Range: -- • MPG: --</div>
+          </div>
+          <div class="vitals-pair">
+            <div class="vital-mini">
+              <div class="vital-head" style="margin-bottom:4px;">
+                <span class="metric-lbl">Air Brakes</span>
+                <span id="vAirVal" style="font-size:0.84rem;">-- PSI</span>
+              </div>
+              <div class="gauge-track"><div id="vAirBar" class="gauge-fill" style="width:0%"></div></div>
+            </div>
+            <div class="vital-mini">
+              <div class="vital-head" style="margin-bottom:4px;">
+                <span class="metric-lbl">Truck Health</span>
+                <span id="vHealthVal" style="font-size:0.84rem;">--%</span>
+              </div>
+              <div class="gauge-track"><div id="vHealthBar" class="gauge-fill" style="width:0%"></div></div>
             </div>
           </div>
         </div>
@@ -701,7 +999,7 @@
       <span>🎛️</span><span>Controls</span>
     </button>
     <button id="tab_details" class="nav-tab" onclick="setActiveTab('details')">
-      <span>📊</span><span>Weather</span>
+      <span>📊</span><span>Status</span>
     </button>
   </div>
 </div>
@@ -741,8 +1039,13 @@ let cbPrefs = {
   tone: 'normal',        // deep | normal | bright
   alertWeather: true,
   alertIce: true,
-  alertMiles: true
+  alertMiles: true,
+  alertStates: true,
+  alertWarnings: true
 };
+function haptic(ms) {
+  try { navigator.vibrate?.(ms || 12); } catch (e) {}
+}
 try {
   const saved = JSON.parse(localStorage.getItem(CB_PREFS_KEY) || 'null');
   if (saved && typeof saved === 'object') {
@@ -789,7 +1092,9 @@ function pushCBPrefsToServer() {
       tone: cbPrefs.tone,
       alertWeather: cbPrefs.alertWeather,
       alertIce: cbPrefs.alertIce,
-      alertMiles: cbPrefs.alertMiles
+      alertMiles: cbPrefs.alertMiles,
+      alertStates: cbPrefs.alertStates,
+      alertWarnings: cbPrefs.alertWarnings
     }
   }).catch(() => {});
 }
@@ -872,7 +1177,13 @@ function updateCBControlsUI() {
     const el = document.getElementById('tone_' + t);
     if (el) el.classList.toggle('active-prof', cbPrefs.tone === t);
   }
-  const mapA = { btnCbWeather: cbPrefs.alertWeather, btnCbIce: cbPrefs.alertIce, btnCbMiles: cbPrefs.alertMiles };
+  const mapA = {
+    btnCbWeather: cbPrefs.alertWeather,
+    btnCbIce: cbPrefs.alertIce,
+    btnCbMiles: cbPrefs.alertMiles,
+    btnCbStates: cbPrefs.alertStates,
+    btnCbWarnings: cbPrefs.alertWarnings
+  };
   for (const [id, val] of Object.entries(mapA)) {
     const el = document.getElementById(id);
     if (el) el.className = 'tbtn' + (val ? ' on' : '');
@@ -880,6 +1191,7 @@ function updateCBControlsUI() {
 }
 
 function toggleCBEnabled() {
+  haptic();
   unlockMobileAudio();
   cbPrefs.enabled = !cbPrefs.enabled;
   pushCBPrefsToServer();
@@ -934,14 +1246,18 @@ function onCBNeuralVoiceChange() {
 }
 
 function toggleCBAlert(kind) {
+  haptic();
   if (kind === 'weather') cbPrefs.alertWeather = !cbPrefs.alertWeather;
   if (kind === 'ice') cbPrefs.alertIce = !cbPrefs.alertIce;
   if (kind === 'milestones') cbPrefs.alertMiles = !cbPrefs.alertMiles;
+  if (kind === 'states') cbPrefs.alertStates = !cbPrefs.alertStates;
+  if (kind === 'warnings') cbPrefs.alertWarnings = !cbPrefs.alertWarnings;
   pushCBPrefsToServer();
   updateCBControlsUI();
 }
 
 async function testCBVoice() {
+  haptic(18);
   unlockMobileAudio();
   if (cbPrefs.output === 'device' || cbPrefs.output === 'both') {
     cbExpectingManualClip = true;
@@ -985,32 +1301,15 @@ function handleStreamedCBAudio(st) {
   }
 }
 
-// Map styles (100% free, zero API keys required!):
-const MAP_STYLES = [
-  {
-    id: 'night',
-    label: '🌙 Night GPS',
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    className: 'night-gps-tiles',
-    attr: '&copy; OpenStreetMap contributors | Radar'
-  },
-  {
-    id: 'day',
-    label: '🗺️ Day GPS',
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    className: '',
-    attr: '&copy; OpenStreetMap contributors | Radar'
-  },
-  {
-    id: 'sat',
-    label: '🛰️ Satellite',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    overlayUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
-    className: '',
-    attr: '&copy; Esri | Radar'
-  }
-];
-let styleIdx = 0;
+// Map styles (100% free, zero API keys required — 'auto' follows real sunset!):
+const MAP_STYLE_PREF_KEY = 'ats_lw_map_style_v1';
+let mapStylePref = 'auto'; // auto | night | day | sat
+try {
+  const savedStyle = localStorage.getItem(MAP_STYLE_PREF_KEY);
+  if (savedStyle && ['auto', 'night', 'day', 'sat'].includes(savedStyle)) mapStylePref = savedStyle;
+} catch (e) {}
+let appliedTileMode = ''; // tracks active rendered mode ('night' | 'day' | 'sat')
+let lastKnownIsDay = false;
 let roadOverlayLayer = null;
 
 // Transparent radar opacity presets so GPS roads & truck always show clearly underneath!
@@ -1046,6 +1345,8 @@ function toastKindForState(st) {
 }
 
 function setActiveTab(tab) {
+  haptic(10);
+  closeLayersPopover();
   document.body.setAttribute('data-tab', tab);
   for (const t of ['map', 'controls', 'details']) {
     const el = document.getElementById('tab_' + t);
@@ -1054,6 +1355,23 @@ function setActiveTab(tab) {
   if (tab === 'map' && map) {
     setTimeout(() => map.invalidateSize(), 60);
   }
+}
+
+function toggleLayersPopover() {
+  haptic(10);
+  const pop = document.getElementById('layersPopover');
+  const btn = document.getElementById('layersBtn');
+  if (!pop) return;
+  const open = !pop.classList.contains('open');
+  pop.classList.toggle('open', open);
+  if (btn) btn.classList.toggle('active', open);
+}
+
+function closeLayersPopover() {
+  const pop = document.getElementById('layersPopover');
+  const btn = document.getElementById('layersBtn');
+  if (pop) pop.classList.remove('open');
+  if (btn) btn.classList.remove('active');
 }
 
 function clearRadarLayers() {
@@ -1113,31 +1431,59 @@ async function loadLiveRadarFrames() {
   applyRadarFrame();
 }
 
-function applyBaseMapStyle() {
+function resolveEffectiveTileMode() {
+  if (mapStylePref === 'auto') {
+    return lastKnownIsDay ? 'day' : 'night';
+  }
+  return mapStylePref;
+}
+
+function applyBaseMapStyle(force) {
   if (!map) return;
+  const mode = resolveEffectiveTileMode();
+  for (const id of ['auto', 'night', 'day', 'sat']) {
+    const el = document.getElementById('ms_' + id);
+    if (el) el.classList.toggle('active', mapStylePref === id);
+  }
+  if (!force && mode === appliedTileMode && baseLayer) return;
+  appliedTileMode = mode;
+
   if (baseLayer) map.removeLayer(baseLayer);
   if (roadOverlayLayer) {
     map.removeLayer(roadOverlayLayer);
     roadOverlayLayer = null;
   }
-  const st = MAP_STYLES[styleIdx];
-  const opts = { maxZoom: 18, attribution: st.attr, className: st.className };
-  baseLayer = L.tileLayer(st.url, opts).addTo(map);
-  baseLayer.bringToBack();
-  if (st.overlayUrl) {
-    roadOverlayLayer = L.tileLayer(st.overlayUrl, { maxZoom: 18, zIndex: 5 }).addTo(map);
+  if (mode === 'sat') {
+    baseLayer = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 18, attribution: '&copy; Esri | Radar' }
+    ).addTo(map);
+    baseLayer.bringToBack();
+    roadOverlayLayer = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 18, zIndex: 5 }
+    ).addTo(map);
+  } else {
+    baseLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '&copy; OpenStreetMap contributors | Radar',
+      className: mode === 'night' ? 'night-gps-tiles' : ''
+    }).addTo(map);
+    baseLayer.bringToBack();
   }
-  document.getElementById('styleBtn').textContent = st.label;
 }
 
-function cycleMapStyle() {
-  styleIdx = (styleIdx + 1) % MAP_STYLES.length;
-  applyBaseMapStyle();
+function setMapStyle(pref) {
+  haptic(10);
+  mapStylePref = pref;
+  try { localStorage.setItem(MAP_STYLE_PREF_KEY, pref); } catch (e) {}
+  applyBaseMapStyle(true);
 }
 
 function cycleRadarOpacity() {
+  haptic(10);
   opacIdx = (opacIdx + 1) % RADAR_OPACITIES.length;
-  document.getElementById('opacBtn').textContent = Math.round(RADAR_OPACITIES[opacIdx] * 100) + '%';
+  document.getElementById('opacBtn').textContent = Math.round(RADAR_OPACITIES[opacIdx] * 100) + '% Opac';
   applyRadarFrame();
 }
 
@@ -1157,7 +1503,11 @@ function initMap() {
   applyBaseMapStyle();
   loadLiveRadarFrames();
 
+  map.on('click', () => {
+    closeLayersPopover();
+  });
   map.on('dragstart', () => {
+    closeLayersPopover();
     if (followTruck) {
       followTruck = false;
       updateMapButtons();
@@ -1255,7 +1605,8 @@ function updateRouteOverlay(route) {
   if (fitBtn) fitBtn.style.display = 'inline-block';
 
   const pts = route.points;
-  const sig = `${route.destCity}|${route.destState}|${route.isHighway}|${pts.length}|${pts[0][0].toFixed(3)},${pts[0][1].toFixed(3)}|${pts[pts.length-1][0].toFixed(3)},${pts[pts.length-1][1].toFixed(3)}`;
+  const wxSig = route.hasDestWx ? `${Math.round(route.destTempF)}${route.destIcon || ''}` : '';
+  const sig = `${route.destCity}|${route.destState}|${route.isHighway}|${wxSig}|${pts.length}|${pts[0][0].toFixed(3)},${pts[0][1].toFixed(3)}|${pts[pts.length-1][0].toFixed(3)},${pts[pts.length-1][1].toFixed(3)}`;
   if (sig !== lastRouteSig) {
     clearRouteOverlay();
     lastRouteSig = sig;
@@ -1276,6 +1627,7 @@ function updateRouteOverlay(route) {
     }).addTo(map);
     const destLabel = route.destState ? `${route.destCity}, ${route.destState}` : route.destCity;
     const tipParts = [`🏁 ${destLabel}`];
+    if (route.hasDestWx) tipParts.push(`${route.destIcon || ''} ${Math.round(route.destTempF)}°F ${route.destDesc || ''}`.trim());
     if (route.destCompany) tipParts.push(route.destCompany);
     if (route.routeMiles > 0) tipParts.push(fmtMiles(route.routeMiles));
     destMarker = L.marker([route.destLat, route.destLon], { icon: makeDestIcon(), zIndexOffset: 480 })
@@ -1304,13 +1656,14 @@ function updateMapButtons() {
   f.textContent = followTruck ? '📍 Follow' : '📍 Center';
   const r = document.getElementById('radarBtn');
   r.classList.toggle('active', radarOn);
-  r.textContent = radarOn ? '🌧️ Radar' : '🌧️ Off';
+  r.textContent = radarOn ? '🌧️ On' : '🌧️ Off';
   const a = document.getElementById('animBtn');
   a.classList.toggle('active', radarAnimating && radarOn);
-  a.textContent = radarAnimating ? '⏸' : '▶';
+  a.textContent = radarAnimating ? '⏸ Loop' : '▶ Live';
 }
 
 function toggleFollow() {
+  haptic(10);
   followTruck = !followTruck;
   if (followTruck && map && state && state.lat && state.lon) {
     map.setView([state.lat, state.lon], Math.max(map.getZoom(), 9), { animate: true });
@@ -1319,12 +1672,14 @@ function toggleFollow() {
 }
 
 function toggleRadar() {
+  haptic(10);
   radarOn = !radarOn;
   applyRadarFrame();
   updateMapButtons();
 }
 
 function toggleAnim() {
+  haptic(10);
   radarAnimating = !radarAnimating;
   if (!radarAnimating) radarIdx = radarLayers.length - 1;
   applyRadarFrame();
@@ -1362,6 +1717,7 @@ async function postJSON(url, body) {
 }
 
 async function postAction(url) {
+  haptic(14);
   try {
     const res = await postJSON(url, {});
     if (res && res.message) {
@@ -1381,6 +1737,7 @@ async function syncTimeConfirm() {
 }
 
 async function toggleSetting(key) {
+  haptic(12);
   if (!state) return;
   const nextVal = !state.settings[key];
   const body = {};
@@ -1401,6 +1758,7 @@ async function toggleSetting(key) {
 }
 
 async function testProfile(cat) {
+  haptic(14);
   try {
     const res = await postJSON('/api/test-profile', { category: cat });
     if (res && res.message) {
@@ -1489,6 +1847,29 @@ async function refresh() {
     const hdg = st.truckHeadingDeg || 0;
     document.getElementById('speedChip').textContent = `${mph} mph • ${compassLabel(hdg)}`;
 
+    // Authentic US Highway Speed Limit Sign + Cruise Control Badge
+    const limMph = (st.telemetry && st.telemetry.connected) ? (st.telemetry.speedLimitMph || 0) : 0;
+    const cruiseMph = (st.telemetry && st.telemetry.connected) ? (st.telemetry.cruiseMph || 0) : 0;
+    const signEl = document.getElementById('speedSign');
+    const cruiseEl = document.getElementById('cruisePill');
+    if (signEl) {
+      if (limMph > 0) {
+        document.getElementById('speedSignVal').textContent = limMph;
+        signEl.style.display = 'block';
+        signEl.classList.toggle('over-speed', mph > limMph + 5);
+      } else {
+        signEl.style.display = 'none';
+      }
+    }
+    if (cruiseEl) {
+      if (cruiseMph > 0) {
+        cruiseEl.textContent = `CC ${cruiseMph}`;
+        cruiseEl.style.display = 'block';
+      } else {
+        cruiseEl.style.display = 'none';
+      }
+    }
+
     const icy = !!st.settings.icyHandlingActive;
     document.getElementById('iceChip').style.display = icy ? 'inline-block' : 'none';
     document.getElementById('iceBanner').style.display = icy ? 'block' : 'none';
@@ -1507,6 +1888,7 @@ async function refresh() {
     const hasJob = !!(st.telemetry.connected && st.telemetry.onJob && (route.destCity || st.telemetry.cityDst));
     const destCityName = route.destCity || st.telemetry.cityDst || '';
     const destFull = route.destState ? `${destCityName}, ${route.destState}` : destCityName;
+    const destWxShort = route.hasDestWx ? `${route.destIcon || ''} ${Math.round(route.destTempF)}°F`.trim() : '';
     const cargoName = route.cargoName || st.telemetry.cargoName || '';
     const cargoLbs = route.cargoLbs || st.telemetry.cargoWeightLbs || 0;
     const routeMiles = route.routeMiles || st.telemetry.routeDistMiles || 0;
@@ -1516,6 +1898,57 @@ async function refresh() {
     if (st.weather) {
       const w = st.weather;
       activeCat = w.category;
+      const alerts = Array.isArray(w.alerts) ? w.alerts : [];
+      const hasSevere = alerts.some(a => a.severity === 'Extreme' || a.severity === 'Severe');
+
+      // Dynamic Weather-Mood Accent Glow + Auto Day/Night Map Theme!
+      let mood = 'clear';
+      if (alerts.length > 0 || w.highWindCaution) mood = 'warn';
+      else if (w.category === 'snow' || icy) mood = 'snow';
+      else if (w.category === 'storm') mood = 'storm';
+      else if (w.category === 'fog') mood = 'fog';
+      document.body.setAttribute('data-mood', mood);
+
+      if (typeof w.isDay === 'boolean' && w.isDay !== lastKnownIsDay) {
+        lastKnownIsDay = w.isDay;
+        if (mapStylePref === 'auto') applyBaseMapStyle(false);
+      }
+
+      // Live Official NOAA Alerts Ticker & Status Details Card
+      const ticker = document.getElementById('alertTicker');
+      const alertsCard = document.getElementById('alertsCard');
+      if (alerts.length > 0) {
+        const names = alerts.map(a => a.event).join(' • ');
+        document.getElementById('alertTickerTxt').textContent = `🚨 ${names}`;
+        ticker.classList.toggle('severe', hasSevere);
+        ticker.style.display = 'flex';
+
+        if (alertsCard) {
+          alertsCard.classList.toggle('severe', hasSevere);
+          alertsCard.style.display = 'block';
+          const listEl = document.getElementById('alertsList');
+          listEl.innerHTML = '';
+          for (const a of alerts) {
+            const item = document.createElement('div');
+            item.className = 'alert-item';
+            const ev = document.createElement('div');
+            ev.className = 'alert-item-ev';
+            ev.textContent = `⚠️ ${a.event}`;
+            item.appendChild(ev);
+            if (a.headline) {
+              const hl = document.createElement('div');
+              hl.className = 'alert-item-hl';
+              hl.textContent = a.headline;
+              item.appendChild(hl);
+            }
+            listEl.appendChild(item);
+          }
+        }
+      } else {
+        ticker.style.display = 'none';
+        if (alertsCard) alertsCard.style.display = 'none';
+      }
+
       const tempTxt = `${Math.round(w.temperatureF)}°F`;
       const condTxt = `${w.description} [${w.profileLabel}${icy ? ' • ICY' : ''}]`;
       const baseCity = w.locationName || `${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}`;
@@ -1530,13 +1963,16 @@ async function refresh() {
       document.getElementById('wTz').textContent = w.timezoneName || 'Local Time';
       document.getElementById('mWind').textContent = `${Math.round(w.windSpeedMph)} mph • ${Math.round(w.cloudCoverPct)}%`;
 
-      // Mirror into full-width bottom live weather strip (with Cargo & Destination right under city!)
+      // Mirror into full-width bottom live weather strip (with Destination Live Weather!)
       document.getElementById('mIcon').textContent = w.icon || '🌤️';
       document.getElementById('mTemp').textContent = tempTxt;
       document.getElementById('mCond').textContent = condTxt;
-      document.getElementById('mLoc').textContent = hasJob && destFull
-        ? `${baseCity}  →  🏁 ${destFull}${routeMiles > 0 ? ' (' + fmtMiles(routeMiles) + ')' : ''}`
-        : baseCity;
+      if (hasJob && destFull) {
+        const destTail = [destWxShort, routeMiles > 0 ? fmtMiles(routeMiles) : ''].filter(Boolean).join(' • ');
+        document.getElementById('mLoc').textContent = `${baseCity} → 🏁 ${destFull}${destTail ? ' (' + destTail + ')' : ''}`;
+      } else {
+        document.getElementById('mLoc').textContent = baseCity;
+      }
       document.getElementById('mTime').textContent = shortT;
     }
 
@@ -1554,15 +1990,96 @@ async function refresh() {
       document.getElementById('cTitle').textContent = cargoName ? `📦 ${cargoName}` : '📦 Active Delivery';
       const srcStr = route.sourceCity || st.telemetry.citySrc || 'Current Location';
       const compStr = route.destCompany ? ` (${route.destCompany})` : '';
-      document.getElementById('cRoute').textContent = `${srcStr} → 🏁 ${destFull}${compStr}`;
+      const destWxFull = route.hasDestWx ? ` • ${destWxShort} ${route.destDesc || ''}`.trimEnd() : '';
+      document.getElementById('cRoute').textContent = `${srcStr} → 🏁 ${destFull}${compStr}${destWxFull}`;
       document.getElementById('cWeight').textContent = cargoLbs > 0
         ? `${fmtWeightLbs(cargoLbs)}`
         : '--';
       document.getElementById('cDist').textContent = routeMiles > 0 ? fmtMiles(routeMiles) : '--';
       document.getElementById('cEta').textContent = fmtRouteEta(routeSec);
+
+      // Delivery On-Time Margin (auto-hidden on World of Trucks External Contracts where deadline == 0)
+      const bufEl = document.getElementById('cBufferBar');
+      if (bufEl) {
+        if (st.telemetry.hasDeliveryBuffer) {
+          const bm = st.telemetry.deliveryBufferMin || 0;
+          const absM = Math.abs(bm);
+          const bh = Math.floor(absM / 60);
+          const bmin = absM % 60;
+          const span = bh > 0 ? `${bh}h ${bmin}m` : `${bmin}m`;
+          if (bm >= 30) {
+            bufEl.className = 'buffer-bar ok';
+            bufEl.textContent = `✅ Delivery Margin: +${span} ahead of deadline`;
+          } else if (bm >= 0) {
+            bufEl.className = 'buffer-bar warn';
+            bufEl.textContent = `⚠️ Delivery Tight: +${span} buffer left`;
+          } else {
+            bufEl.className = 'buffer-bar danger';
+            bufEl.textContent = `🚨 Behind Schedule: -${span} past deadline`;
+          }
+          bufEl.style.display = 'block';
+        } else {
+          bufEl.style.display = 'none';
+        }
+      }
     } else {
       mCargoEl.style.display = 'none';
       cargoCardEl.style.display = 'none';
+    }
+
+    // Live Truck Vitals (Fuel Range vs. Route Miles, Air Brake PSI, Truck Health %)
+    const truckCardEl = document.getElementById('truckCard');
+    if (truckCardEl) {
+      if (st.telemetry && st.telemetry.connected && (st.telemetry.fuelCapGal > 0 || st.telemetry.airPressurePsi > 0 || st.telemetry.truckHealthPct > 0)) {
+        truckCardEl.style.display = 'block';
+        const fGal = Math.round(st.telemetry.fuelGal || 0);
+        const fCap = Math.round(st.telemetry.fuelCapGal || 0);
+        const fPct = Math.max(0, Math.min(100, st.telemetry.fuelPct || 0));
+        const fRng = st.telemetry.fuelRangeMiles || 0;
+        const fMpg = st.telemetry.fuelMpg || 0;
+
+        document.getElementById('vFuelTxt').textContent = fCap > 0
+          ? `⛽ Fuel: ${fGal} / ${fCap} gal (${fPct}%)`
+          : `⛽ Fuel: ${fPct}%`;
+        const fuelBar = document.getElementById('vFuelBar');
+        fuelBar.style.width = fPct + '%';
+        fuelBar.className = 'gauge-fill' + (fPct < 15 ? ' danger' : (fPct < 30 ? ' warn' : ''));
+        const mpgTxt = fMpg > 0.5 ? `${fMpg.toFixed(1)} MPG` : '-- MPG';
+        document.getElementById('vFuelSub').textContent = `Est. Range: ${fRng > 0 ? fRng.toLocaleString('en-US') + ' mi' : '--'} • Avg: ${mpgTxt}`;
+
+        const fBadge = document.getElementById('vFuelBadge');
+        if (hasJob && routeMiles > 0 && fRng > 0) {
+          const margin = Math.round(fRng - routeMiles);
+          fBadge.style.display = 'inline-block';
+          if (margin >= 40) {
+            fBadge.className = 'fuel-badge ok';
+            fBadge.textContent = `✅ Fuel OK (+${margin} mi)`;
+          } else if (margin >= 0) {
+            fBadge.className = 'fuel-badge warn';
+            fBadge.textContent = `⚠️ Tight (+${margin} mi)`;
+          } else {
+            fBadge.className = 'fuel-badge danger';
+            fBadge.textContent = `⛽ Fuel Stop (-${Math.abs(margin)} mi)`;
+          }
+        } else {
+          fBadge.style.display = 'none';
+        }
+
+        const airPsi = st.telemetry.airPressurePsi || 0;
+        const airPct = Math.max(0, Math.min(100, Math.round((airPsi / 140) * 100)));
+        document.getElementById('vAirVal').textContent = `${airPsi} PSI`;
+        const airBar = document.getElementById('vAirBar');
+        airBar.style.width = airPct + '%';
+        airBar.className = 'gauge-fill' + (airPsi < 65 ? ' danger' : (airPsi < 90 ? ' warn' : ''));
+
+        const hp = Math.max(0, Math.min(100, st.telemetry.truckHealthPct || 0));
+        document.getElementById('vHealthVal').textContent = `${hp}%`;
+        const hpBar = document.getElementById('vHealthBar');
+        hpBar.style.width = hp + '%';
+        hpBar.className = 'gauge-fill' + (hp < 75 ? ' danger' : (hp < 90 ? ' warn' : ''));
+      } else {
+        truckCardEl.style.display = 'none';
+      }
     }
 
     if (st.telemetry.connected) {
@@ -1577,7 +2094,7 @@ async function refresh() {
         ? st.weather.locationName
         : `${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}`;
       if (hasJob && destFull) {
-        const pillParts = [`📍 ${cityShort} → 🏁 ${destFull}`];
+        const pillParts = [`📍 ${cityShort} → 🏁 ${destFull}${destWxShort ? ' ' + destWxShort : ''}`];
         if (cargoName || cargoLbs > 0) {
           const wt = cargoLbs > 0 ? ` (${fmtWeightLbs(cargoLbs)})` : '';
           pillParts.push(`📦 ${cargoName || 'Cargo'}${wt}`);
@@ -1627,7 +2144,7 @@ async function refresh() {
     if (st.settings && st.settings.cb && (Date.now() - cbLastSyncPushAt) > 2500) {
       const scb = st.settings.cb;
       let changed = false;
-      for (const k of ['enabled', 'output', 'radioFx', 'persona', 'voiceId', 'tone', 'alertWeather', 'alertIce', 'alertMiles']) {
+      for (const k of ['enabled', 'output', 'radioFx', 'persona', 'voiceId', 'tone', 'alertWeather', 'alertIce', 'alertMiles', 'alertStates', 'alertWarnings']) {
         if (scb[k] !== undefined && cbPrefs[k] !== scb[k]) {
           cbPrefs[k] = scb[k];
           changed = true;

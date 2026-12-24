@@ -15,19 +15,23 @@ import (
 // GPSRouteInfo holds the live delivery destination, cargo details, and highway route polyline
 // displayed on the Phone / Tablet GPS + Radar map.
 type GPSRouteInfo struct {
-	Active      bool         `json:"active"`
-	DestCity    string       `json:"destCity,omitempty"`
-	DestState   string       `json:"destState,omitempty"`
-	DestCompany string       `json:"destCompany,omitempty"`
-	SourceCity  string       `json:"sourceCity,omitempty"`
-	CargoName   string       `json:"cargoName,omitempty"`
-	CargoLbs    int          `json:"cargoLbs"`
-	RouteMiles  float64      `json:"routeMiles"`
-	RouteSec    float64      `json:"routeSec"`
-	DestLat     float64      `json:"destLat"`
-	DestLon     float64      `json:"destLon"`
-	IsHighway   bool         `json:"isHighway"`
-	Points      [][2]float64 `json:"points,omitempty"`
+	Active       bool         `json:"active"`
+	DestCity     string       `json:"destCity,omitempty"`
+	DestState    string       `json:"destState,omitempty"`
+	DestCompany  string       `json:"destCompany,omitempty"`
+	SourceCity   string       `json:"sourceCity,omitempty"`
+	CargoName    string       `json:"cargoName,omitempty"`
+	CargoLbs     int          `json:"cargoLbs"`
+	RouteMiles   float64      `json:"routeMiles"`
+	RouteSec     float64      `json:"routeSec"`
+	DestLat      float64      `json:"destLat"`
+	DestLon      float64      `json:"destLon"`
+	DestTempF    float64      `json:"destTempF"`
+	DestIcon     string       `json:"destIcon,omitempty"`
+	DestDesc     string       `json:"destDesc,omitempty"`
+	HasDestWx    bool         `json:"hasDestWx"`
+	IsHighway    bool         `json:"isHighway"`
+	Points       [][2]float64 `json:"points,omitempty"`
 }
 
 type geoCandidate struct {
@@ -119,6 +123,7 @@ type RouteManager struct {
 	lastRouteLat float64
 	lastRouteLon float64
 	lastFetchAt  time.Time
+	lastDestWxAt time.Time
 	fetching     bool
 }
 
@@ -161,6 +166,7 @@ func (rm *RouteManager) Update(frame TelemetryFrame, truckLat, truckLon float64,
 		rm.destLon = 0
 		rm.destState = ""
 		rm.lastFetchAt = time.Time{}
+		rm.lastDestWxAt = time.Time{}
 		rm.route = GPSRouteInfo{
 			Active:      true,
 			DestCity:    destCity,
@@ -201,6 +207,7 @@ func (rm *RouteManager) Update(frame TelemetryFrame, truckLat, truckLon float64,
 	routeDistKm := frame.RouteDistM / 1000.0
 	haveCoord := rm.hasDestCoord
 	cachedLat, cachedLon, cachedState := rm.destLat, rm.destLon, rm.destState
+	needDestWx := rm.lastDestWxAt.IsZero() || now.Sub(rm.lastDestWxAt) >= 12*time.Minute
 	rm.mu.Unlock()
 
 	go func() {
@@ -214,6 +221,7 @@ func (rm *RouteManager) Update(frame TelemetryFrame, truckLat, truckLon float64,
 
 		var pts [][2]float64
 		isHighway := false
+		var destRep *WeatherReport
 		if haveCoord {
 			if hPts, ok := rm.fetchOSRMRoute(truckLat, truckLon, dLat, dLon); ok && len(hPts) >= 2 {
 				pts = DownsampleRoutePoints(hPts, 200)
@@ -221,6 +229,11 @@ func (rm *RouteManager) Update(frame TelemetryFrame, truckLat, truckLon float64,
 			} else {
 				// Clean straight-line fallback if OSRM is temporarily unreachable
 				pts = [][2]float64{{truckLat, truckLon}, {dLat, dLon}}
+			}
+			if needDestWx {
+				if rep, err := FetchOpenMeteo(dLat, dLon, DefaultWeatherProfiles()); err == nil && rep != nil {
+					destRep = rep
+				}
 			}
 		}
 
@@ -243,6 +256,13 @@ func (rm *RouteManager) Update(frame TelemetryFrame, truckLat, truckLon float64,
 			rm.route.DestState = dState
 			rm.route.IsHighway = isHighway
 			rm.route.Points = pts
+			if destRep != nil {
+				rm.lastDestWxAt = time.Now()
+				rm.route.HasDestWx = true
+				rm.route.DestTempF = destRep.TemperatureF
+				rm.route.DestIcon = destRep.Icon
+				rm.route.DestDesc = destRep.ProfileLabel
+			}
 		}
 	}()
 }

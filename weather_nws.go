@@ -14,9 +14,83 @@ import (
 var errNWSOutsideUS = errors.New("outside NOAA NWS US coverage")
 
 const (
-	nwsPointsURL = "https://api.weather.gov/points/%.4f,%.4f"
-	nwsUserAgent = "ATS-Live-Weather/" + AppVersion + " (https://github.com/n3rdyj/ats-live-weather)"
+	nwsPointsURL      = "https://api.weather.gov/points/%.4f,%.4f"
+	nwsActiveAlertURL = "https://api.weather.gov/alerts/active?point=%.4f,%.4f"
+	nwsUserAgent      = "ATS-Live-Weather/" + AppVersion + " (https://github.com/n3rdyj/ats-live-weather)"
 )
+
+type nwsAlertsResp struct {
+	Features []struct {
+		Properties struct {
+			Event    string `json:"event"`
+			Severity string `json:"severity"`
+			Headline string `json:"headline"`
+		} `json:"properties"`
+	} `json:"features"`
+}
+
+// FetchNWSActiveAlerts fetches official NOAA/NWS warnings & advisories for the truck's GPS point.
+// Best-effort (4s timeout, never blocks weather sync if NWS alerts endpoint is slow).
+func FetchNWSActiveAlerts(lat, lon float64) []WeatherAlert {
+	alertClient := &http.Client{Timeout: 4 * time.Second}
+	req, err := http.NewRequest("GET", fmt.Sprintf(nwsActiveAlertURL, lat, lon), nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", nwsUserAgent)
+	req.Header.Set("Accept", "application/geo+json")
+	resp, err := alertClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var parsed nwsAlertsResp
+	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []WeatherAlert
+	for _, f := range parsed.Features {
+		ev := strings.TrimSpace(f.Properties.Event)
+		if ev == "" || seen[ev] {
+			continue
+		}
+		seen[ev] = true
+		out = append(out, WeatherAlert{
+			Event:    ev,
+			Severity: strings.TrimSpace(f.Properties.Severity),
+			Headline: strings.TrimSpace(f.Properties.Headline),
+		})
+		if len(out) >= 3 {
+			break
+		}
+	}
+	return out
+}
+
+// USStateFullName expands a 2-letter US state abbreviation for natural CB radio state-line callouts.
+func USStateFullName(abbr string) string {
+	names := map[string]string{
+		"AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
+		"CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia",
+		"HI": "Hawaii", "ID": "Idaho", "IL": "Illinois", "IN": "Indiana", "IA": "Iowa",
+		"KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana", "ME": "Maine", "MD": "Maryland",
+		"MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota", "MS": "Mississippi", "MO": "Missouri",
+		"MT": "Montana", "NE": "Nebraska", "NV": "Nevada", "NH": "New Hampshire", "NJ": "New Jersey",
+		"NM": "New Mexico", "NY": "New York", "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio",
+		"OK": "Oklahoma", "OR": "Oregon", "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina",
+		"SD": "South Dakota", "TN": "Tennessee", "TX": "Texas", "UT": "Utah", "VT": "Vermont",
+		"VA": "Virginia", "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
+		"DC": "Washington D C",
+	}
+	if full, ok := names[strings.ToUpper(strings.TrimSpace(abbr))]; ok {
+		return full
+	}
+	return strings.TrimSpace(abbr)
+}
 
 type nwsPointsResp struct {
 	Properties struct {
@@ -722,11 +796,33 @@ func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (
 	)
 
 	clouds := cloudCoverFromNWSLayers(obs.Properties.CloudLayers, desc, obs.Properties.RawMessage)
+	windMph := windKmh * 0.621371
+	stateCode := strings.ToUpper(strings.TrimSpace(pts.Properties.RelativeLocation.Properties.State))
+
+	alerts := FetchNWSActiveAlerts(lat, lon)
+	highWind := windMph >= 30.0
+	if highWind {
+		hasWindAlert := false
+		for _, a := range alerts {
+			if strings.Contains(strings.ToLower(a.Event), "wind") {
+				hasWindAlert = true
+				break
+			}
+		}
+		if !hasWindAlert {
+			alerts = append(alerts, WeatherAlert{
+				Event:    fmt.Sprintf("High-Profile Crosswind Advisory (%.0f mph)", windMph),
+				Severity: "Moderate",
+				Headline: fmt.Sprintf("Strong %.0f mph winds — high-profile trailer caution!", windMph),
+			})
+		}
+	}
 
 	return &WeatherReport{
 		Latitude:         lat,
 		Longitude:        lon,
 		LocationName:     locName,
+		StateCode:        stateCode,
 		StationID:        chosenID,
 		StationName:      chosenName,
 		Source:           "NOAA NWS",
@@ -739,7 +835,7 @@ func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (
 		TemperatureC:     chosenTempC,
 		TemperatureF:     tempF,
 		WindSpeedKmh:     windKmh,
-		WindSpeedMph:     windKmh * 0.621371,
+		WindSpeedMph:     windMph,
 		CloudCoverPct:    clouds,
 		PrecipitationMm:  precipMm,
 		IsDay:            isDay,
@@ -748,6 +844,8 @@ func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (
 		LocalTimeStr:     nowLocal.Format("3:04 PM (15:04)"),
 		LocalTime:        nowLocal,
 		FetchedAt:        time.Now().Format("15:04:05"),
+		Alerts:           alerts,
+		HighWindCaution:  highWind,
 	}, nil
 }
 

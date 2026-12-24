@@ -30,32 +30,41 @@ func DefaultWeatherProfiles() map[string]WeatherProfileRule {
 	}
 }
 
+type WeatherAlert struct {
+	Event    string `json:"event"`
+	Severity string `json:"severity"` // Extreme | Severe | Moderate | Minor
+	Headline string `json:"headline,omitempty"`
+}
+
 type WeatherReport struct {
-	Latitude         float64   `json:"latitude"`
-	Longitude        float64   `json:"longitude"`
-	LocationName     string    `json:"locationName,omitempty"`
-	StationID        string    `json:"stationId,omitempty"`
-	StationName      string    `json:"stationName,omitempty"`
-	Source           string    `json:"source,omitempty"`
-	WMOCode          int       `json:"wmoCode"`
-	Description      string    `json:"description"`
-	Category         string    `json:"category"` // clear | cloudy | overcast | fog | rain | storm
-	ProfileLabel     string    `json:"profileLabel"`
-	Icon             string    `json:"icon"`
-	ATSWeatherIndex  int       `json:"atsWeatherIndex"`
-	ATSSkyboxIndex   int       `json:"atsSkyboxIndex"`
-	TemperatureC     float64   `json:"temperatureC"`
-	TemperatureF     float64   `json:"temperatureF"`
-	WindSpeedKmh     float64   `json:"windSpeedKmh"`
-	WindSpeedMph     float64   `json:"windSpeedMph"`
-	CloudCoverPct    float64   `json:"cloudCoverPct"`
-	PrecipitationMm  float64   `json:"precipitationMm"`
-	IsDay            bool      `json:"isDay"`
-	TimezoneName     string    `json:"timezoneName"`
-	UTCOffsetSeconds int       `json:"utcOffsetSeconds"`
-	LocalTimeStr     string    `json:"localTimeStr"`
-	LocalTime        time.Time `json:"-"`
-	FetchedAt        string    `json:"fetchedAt"`
+	Latitude         float64        `json:"latitude"`
+	Longitude        float64        `json:"longitude"`
+	LocationName     string         `json:"locationName,omitempty"`
+	StateCode        string         `json:"stateCode,omitempty"`
+	StationID        string         `json:"stationId,omitempty"`
+	StationName      string         `json:"stationName,omitempty"`
+	Source           string         `json:"source,omitempty"`
+	WMOCode          int            `json:"wmoCode"`
+	Description      string         `json:"description"`
+	Category         string         `json:"category"` // clear | cloudy | overcast | fog | rain | snow | storm
+	ProfileLabel     string         `json:"profileLabel"`
+	Icon             string         `json:"icon"`
+	ATSWeatherIndex  int            `json:"atsWeatherIndex"`
+	ATSSkyboxIndex   int            `json:"atsSkyboxIndex"`
+	TemperatureC     float64        `json:"temperatureC"`
+	TemperatureF     float64        `json:"temperatureF"`
+	WindSpeedKmh     float64        `json:"windSpeedKmh"`
+	WindSpeedMph     float64        `json:"windSpeedMph"`
+	CloudCoverPct    float64        `json:"cloudCoverPct"`
+	PrecipitationMm  float64        `json:"precipitationMm"`
+	IsDay            bool           `json:"isDay"`
+	TimezoneName     string         `json:"timezoneName"`
+	UTCOffsetSeconds int            `json:"utcOffsetSeconds"`
+	LocalTimeStr     string         `json:"localTimeStr"`
+	LocalTime        time.Time      `json:"-"`
+	FetchedAt        string         `json:"fetchedAt"`
+	Alerts           []WeatherAlert `json:"alerts,omitempty"`
+	HighWindCaution  bool           `json:"highWindCaution"`
 }
 
 type wmoEntry struct {

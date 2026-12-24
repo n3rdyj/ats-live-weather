@@ -19,23 +19,27 @@ type CBVoiceSettings struct {
 	VoiceID      string `json:"voiceId"` // Curated neural voice ID ("ryan", "joe", "amy", "alan", "alba", ...)
 	PCVoice      string `json:"pcVoice"` // Optional Windows SAPI5 fallback voice name
 	Tone         string `json:"tone"`    // "deep" | "normal" | "bright"
-	AlertWeather bool   `json:"alertWeather"`
-	AlertIce     bool   `json:"alertIce"`
-	AlertMiles   bool   `json:"alertMiles"`
+	AlertWeather  bool   `json:"alertWeather"`
+	AlertIce      bool   `json:"alertIce"`
+	AlertMiles    bool   `json:"alertMiles"`
+	AlertStates   bool   `json:"alertStates"`
+	AlertWarnings bool   `json:"alertWarnings"`
 }
 
 func DefaultCBVoiceSettings() CBVoiceSettings {
 	return CBVoiceSettings{
-		Enabled:      false,
-		Output:       "device",
-		RadioFX:      true,
-		Persona:      "dispatcher",
-		VoiceID:      "ryan_hq",
-		PCVoice:      "",
-		Tone:         "normal",
-		AlertWeather: true,
-		AlertIce:     true,
-		AlertMiles:   true,
+		Enabled:       false,
+		Output:        "device",
+		RadioFX:       true,
+		Persona:       "dispatcher",
+		VoiceID:       "ryan_hq",
+		PCVoice:       "",
+		Tone:          "normal",
+		AlertWeather:  true,
+		AlertIce:      true,
+		AlertMiles:    true,
+		AlertStates:   true,
+		AlertWarnings: true,
 	}
 }
 
@@ -99,6 +103,32 @@ func FormatCBMessage(kind, persona, city, desc, dest string, tempF float64, icy 
 			return fmt.Sprintf("%d miles remaining to %s. Current conditions are %s and %s.", miles, dest, desc, tempStr)
 		default:
 			return fmt.Sprintf("Dispatch check in. %d miles remaining to %s. Current weather %s, %s. Over.", miles, dest, desc, tempStr)
+		}
+	case "state_line":
+		stateFull := USStateFullName(dest)
+		if stateFull == "" {
+			stateFull = "a new state"
+		}
+		switch persona {
+		case "trucker":
+			return fmt.Sprintf("Welcome to %s, driver! Rolling past %s with %s and %s. Keep an eye on those grades and crosswinds.", stateFull, cleanCity, desc, tempStr)
+		case "copilot":
+			return fmt.Sprintf("Now entering %s near %s. Local conditions are %s at %s.", stateFull, cleanCity, desc, tempStr)
+		default:
+			return fmt.Sprintf("State line check in, welcome to %s near %s. Local weather %s, %s. Over.", stateFull, cleanCity, desc, tempStr)
+		}
+	case "alert":
+		alertTitle := dest
+		if alertTitle == "" {
+			alertTitle = "Active Weather Warning"
+		}
+		switch persona {
+		case "trucker":
+			return fmt.Sprintf("Heads up good buddy! %s active near %s at %s. Keep both hands on the wheel.", alertTitle, cleanCity, tempStr)
+		case "copilot":
+			return fmt.Sprintf("Weather advisory: %s in effect near %s, %s.", alertTitle, cleanCity, tempStr)
+		default:
+			return fmt.Sprintf("Weather radio priority alert! %s in effect near %s, %s. Monitor radar ahead. Over.", alertTitle, cleanCity, tempStr)
 		}
 	default:
 		return fmt.Sprintf("Breaker 1 9, radio check near %s. %s, %s. Over.", cleanCity, desc, tempStr)

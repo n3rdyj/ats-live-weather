@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.8</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.9</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -325,6 +325,28 @@
         <div class="control-sub">Waits silently in your System Tray (~0% CPU) so you never have to open this app manually before launching ATS.</div>
       </div>
       <button id="autoStartBtn" class="secondary" onclick="toggleAutoStart()">OFF</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>PC In-Game HUD Style, Position &amp; Opacity</strong>
+        <div class="control-sub">Switch to <strong>Slim 1-Line Visor</strong> mode for less than half the windshield height, snap <strong>Top-Center</strong> under your sun visor on triple monitors, and adjust transparency.</div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+        <button id="hudSlimBtn" class="secondary" onclick="toggleSetting('hudSlimMode')">Standard HUD</button>
+        <select id="hudCornerSelect" onchange="updateHudSetting({hudCorner: this.value})">
+          <option value="top-left">Top-Left</option>
+          <option value="top-center">Top-Center (Visor)</option>
+          <option value="top-right">Top-Right</option>
+          <option value="bottom-left">Bottom-Left</option>
+          <option value="bottom-center">Bottom-Center</option>
+          <option value="bottom-right">Bottom-Right</option>
+        </select>
+        <select id="hudOpacitySelect" onchange="updateHudSetting({hudOpacity: parseInt(this.value, 10)})">
+          <option value="70">70% Translucent</option>
+          <option value="85">85% Balanced</option>
+          <option value="95">95% Solid</option>
+        </select>
+      </div>
     </div>
     <div class="control-row">
       <div>
@@ -868,6 +890,19 @@ async function refresh() {
     }
     document.getElementById('timeSyncSelect').value = st.settings.timeSyncMode;
 
+    const slimBtn = document.getElementById('hudSlimBtn');
+    if (slimBtn) {
+      slimBtn.textContent = st.settings.hudSlimMode ? 'Slim 1-Line Visor' : 'Standard HUD';
+      slimBtn.className = st.settings.hudSlimMode ? 'toggle-on' : 'secondary';
+    }
+    const hcSel = document.getElementById('hudCornerSelect');
+    if (hcSel && st.settings.hudCorner) hcSel.value = st.settings.hudCorner;
+    const hoSel = document.getElementById('hudOpacitySelect');
+    if (hoSel) {
+      const op = st.settings.hudOpacity || 85;
+      hoSel.value = op <= 75 ? '70' : (op >= 92 ? '95' : '85');
+    }
+
     if (st.settings.cb) {
       const cb = st.settings.cb;
       const cbBtn = document.getElementById('cbEnabledBtn');
@@ -974,6 +1009,11 @@ async function loadUIWindowsVoices(selected) {
 
 async function openVoicesFolder() {
   await postJSON('/api/cb/open-voices-folder', {});
+}
+
+async function updateHudSetting(patch) {
+  await postJSON('/api/settings', patch);
+  refresh();
 }
 
 async function updatePCSettingCB(patch) {

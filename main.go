@@ -58,6 +58,8 @@ type AppSettings struct {
 	TabletMode           bool                          `json:"tabletMode"`
 	HidePCHUD            bool                          `json:"hidePcHud"`
 	HUDCorner            string                        `json:"hudCorner"`
+	HUDSlimMode          bool                          `json:"hudSlimMode"`
+	HUDOpacity           int                           `json:"hudOpacity"` // 70, 85, or 95
 	CB                   CBVoiceSettings               `json:"cb"`
 	WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
 }
@@ -118,6 +120,8 @@ type AppState struct {
 	cbLastCategory       string
 	cbLastIcy            bool
 	cbLastDestKey        string
+	cbLastState          string
+	cbLastAlertEvent     string
 	cbAnnouncedMiles     map[int]bool
 }
 
@@ -142,6 +146,8 @@ func newAppState(demoMode, offlineMode bool) *AppState {
 			SlipperySnowHandling: true, // Automatic slippery braking/stability in snow & freezing precip
 			DryHandling:          DetectATSHandlingBaseline(),
 			HUDCorner:            "top-left",
+			HUDSlimMode:          false,
+			HUDOpacity:           88,
 			CB:                   DefaultCBVoiceSettings(),
 			WeatherProfiles:      DefaultWeatherProfiles(),
 		},
@@ -199,9 +205,20 @@ func (s *AppState) loadSettings() {
 	if s.settings.HUDCorner == "" {
 		s.settings.HUDCorner = "top-left"
 	}
+	if s.settings.HUDOpacity < 55 || s.settings.HUDOpacity > 100 {
+		s.settings.HUDOpacity = 88
+	}
 	if _, hasCB := raw["cb"]; !hasCB {
 		s.settings.CB = DefaultCBVoiceSettings()
 	} else {
+		var rawCB map[string]json.RawMessage
+		_ = json.Unmarshal(raw["cb"], &rawCB)
+		if _, ok := rawCB["alertStates"]; !ok {
+			s.settings.CB.AlertStates = true
+		}
+		if _, ok := rawCB["alertWarnings"]; !ok {
+			s.settings.CB.AlertWarnings = true
+		}
 		if s.settings.CB.Output == "" {
 			s.settings.CB.Output = "device"
 		}
@@ -346,6 +363,9 @@ func (s *AppState) updateMotionLocked(frame TelemetryFrame, demoMode bool, now t
 				return
 			}
 			s.truckSpeedMph = mps * 2.23694
+			if frame.SpeedMph > 0.1 {
+				s.truckSpeedMph = frame.SpeedMph
+			}
 			s.truckMoving = s.truckSpeedMph >= 1.2
 			// Update live compass heading (ATS +X = East, -Z = North) when actually moving.
 			if distMeters >= 1.5 {
@@ -983,11 +1003,18 @@ func (s *AppState) checkPCCBTriggersLocked(frame TelemetryFrame) {
 	tempF := s.weather.TemperatureF
 	dest := strings.TrimSpace(frame.CityDst)
 	miles := frame.RouteDistMiles
+	stateCode := strings.ToUpper(strings.TrimSpace(s.weather.StateCode))
+	topAlert := ""
+	if len(s.weather.Alerts) > 0 {
+		topAlert = s.weather.Alerts[0].Event
+	}
 
 	if !s.cbSeeded {
 		s.cbSeeded = true
 		s.cbLastCategory = cat
 		s.cbLastIcy = icy
+		s.cbLastState = stateCode
+		s.cbLastAlertEvent = topAlert
 		if frame.OnJob && dest != "" {
 			s.cbLastDestKey = dest
 			for _, m := range []int{100, 50, 25, 10} {
@@ -1004,6 +1031,10 @@ func (s *AppState) checkPCCBTriggersLocked(frame TelemetryFrame) {
 		// Keep tracking state cleanly while muted so unmuting doesn't replay stale events
 		s.cbLastCategory = cat
 		s.cbLastIcy = icy
+		if stateCode != "" {
+			s.cbLastState = stateCode
+		}
+		s.cbLastAlertEvent = topAlert
 		if frame.OnJob && dest != "" {
 			s.cbLastDestKey = dest
 		} else {
@@ -1013,6 +1044,31 @@ func (s *AppState) checkPCCBTriggersLocked(frame TelemetryFrame) {
 		return
 	}
 
+	// 1. Official NOAA Warning / High-Profile Crosswind Advisory break-in
+	if topAlert != "" && topAlert != s.cbLastAlertEvent {
+		s.cbLastAlertEvent = topAlert
+		if cfg.AlertWarnings {
+			msg := FormatCBMessage("alert", cfg.Persona, city, desc, topAlert, tempF, icy, 0)
+			s.addLog("CB Radio (Alert): " + msg)
+			go func(text string, c CBVoiceSettings) { _, _ = s.cbHub.Broadcast(text, c, "") }(msg, cfg)
+		}
+	} else if topAlert == "" {
+		s.cbLastAlertEvent = ""
+	}
+
+	// 2. US State-Line Crossing Welcome
+	if stateCode != "" && s.cbLastState != "" && stateCode != s.cbLastState {
+		s.cbLastState = stateCode
+		if cfg.AlertStates {
+			msg := FormatCBMessage("state_line", cfg.Persona, city, desc, stateCode, tempF, icy, 0)
+			s.addLog("CB Radio (State Line): " + msg)
+			go func(text string, c CBVoiceSettings) { _, _ = s.cbHub.Broadcast(text, c, "") }(msg, cfg)
+		}
+	} else if stateCode != "" && s.cbLastState == "" {
+		s.cbLastState = stateCode
+	}
+
+	// 3. Weather transition & icy road alerts
 	if cat != "" && cat != s.cbLastCategory {
 		s.cbLastCategory = cat
 		if cfg.AlertWeather {
@@ -1082,6 +1138,8 @@ func (s *AppState) applyCBPatchLocked(p *CBVoiceSettings) {
 	s.settings.CB.AlertWeather = p.AlertWeather
 	s.settings.CB.AlertIce = p.AlertIce
 	s.settings.CB.AlertMiles = p.AlertMiles
+	s.settings.CB.AlertStates = p.AlertStates
+	s.settings.CB.AlertWarnings = p.AlertWarnings
 }
 
 // CheckUpdatesAsync checks GitHub Releases in the background without blocking ATS or the UI.
@@ -1395,6 +1453,9 @@ func main() {
 			SlipperySnowHandling *bool                         `json:"slipperySnowHandling"`
 			TabletMode           *bool                         `json:"tabletMode"`
 			HidePCHUD            *bool                         `json:"hidePcHud"`
+			HUDCorner            *string                       `json:"hudCorner"`
+			HUDSlimMode          *bool                         `json:"hudSlimMode"`
+			HUDOpacity           *int                          `json:"hudOpacity"`
 			CB                   *CBVoiceSettings              `json:"cb"`
 			RedetectHandling     bool                          `json:"redetectHandling"`
 			WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
@@ -1478,6 +1539,19 @@ func main() {
 			} else {
 				app.addLog("Restored PC Screen HUD.")
 			}
+		}
+		if patch.HUDCorner != nil {
+			switch *patch.HUDCorner {
+			case "top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right":
+				app.settings.HUDCorner = *patch.HUDCorner
+			}
+		}
+		if patch.HUDSlimMode != nil {
+			app.settings.HUDSlimMode = *patch.HUDSlimMode
+			app.addLog(fmt.Sprintf("PC HUD Slim Visor Mode set to %v", *patch.HUDSlimMode))
+		}
+		if patch.HUDOpacity != nil && *patch.HUDOpacity >= 60 && *patch.HUDOpacity <= 100 {
+			app.settings.HUDOpacity = *patch.HUDOpacity
 		}
 		if patch.CB != nil {
 			app.applyCBPatchLocked(patch.CB)

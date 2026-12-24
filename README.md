@@ -1,114 +1,75 @@
-# ATS Live Weather v2.8.8
+# ATS Live Weather v2.8.9
 
-Real-time GPS weather, seasonal daylight, and smart time-of-day companion app for **American Truck Simulator**.
+Live real-world GPS weather, seasonal daylight, CB radio weather co-pilot, and a phone/tablet Trucker Dash for **American Truck Simulator**.
 
-**No Python, no Command Prompt window, and no web browser required while driving.** Enable **Start Automatically with Windows** once and forget it—the HUD stays hidden while ATS is closed, pops up automatically whenever you launch the game, and notifies you automatically when a new release is posted to [GitHub Releases](https://github.com/n3rdyj/ats-live-weather/releases/latest).
-
----
-
-## What's Included in `dist/`
-
-1. **`ATS-Live-Weather.exe`** — Single standalone 64-bit Windows GUI app with a **System Tray icon**, **In-Game Floating HUD Overlay**, clickable **In-Game Menu**, and built-in **1-click ATS setup**.
-2. **`ats_live_weather_companion.scs`** — Patch-safe ATS companion mod that syncs ATS's solar calendar (`day_in_year` & DST) to today's real-world season and boosts thunderstorm probability during live storms. *(The `.exe` can also install or refresh this automatically with 1 click.)*
+No Python, no Command Prompt window, and no browser needed while driving—just launch **`ATS-Live-Weather.exe`**, let it sit quietly in your System Tray, and it automatically wakes up when you start ATS.
 
 ---
 
-## Easy Setup (For You & Friends)
+## Key Features
 
-1. Put `ATS-Live-Weather.exe` in any folder on your Windows PC.
-   - **Tip for sharing with friends:** Download the 64-bit (`win_x64`) `scs-telemetry.dll` from [RenCloud's scs-sdk-plugin releases](https://github.com/RenCloud/scs-sdk-plugin/releases) and place it in the **same folder** as `ATS-Live-Weather.exe` before zipping it up—your friends will get a **1-Click Install** button inside the app!
-2. **Double-click `ATS-Live-Weather.exe`**.
-   - *(Because the `.exe` isn't commercially code-signed, Windows SmartScreen may ask the first time—click **More info → Run anyway**.)*
-   - On first run (before setup is complete), a web setup checklist opens automatically once. After setup is finished, future launches start silently into the System Tray + In-Game HUD with no browser popup!
-3. Complete the **1-Click Setup Checklist**:
-   - Click **Enable Automatically** to turn on `g_developer` and `g_console` in `config.cfg` (automatic backup saved as `config.cfg.bak`).
-   - Click **1-Click Install** (or **Open Plugins Folder**) to place `scs-telemetry.dll` into `<ATS>\bin\win_x64\plugins\`.
-   - Click **Install / Update .scs Mod** to install `ats_live_weather_companion.scs` into `Documents\American Truck Simulator\mod\`.
+- **Live NOAA Airport Weather (METAR/ASOS):** Tracks your truck's in-game GPS and syncs real-world conditions (Clear, Cloudy, Overcast, Fog, Rain, Snow, Heavy Storm) with **Wheel-Safe Mode** (queues updates while moving and applies cleanly when stopped).
+- **Slippery Snow & Ice Grip:** Automatically scales braking & stability during freezing precipitation and restores your exact dry settings when roads clear.
+- **Phone / Tablet GPS Radar & Trucker Dash:** Scan the 1-click QR code (works over LAN or encrypted HTTPS tunnel across separate Wi-Fi/VLANs) for a full-screen moving map, transparent rain/snow radar, live US Speed Limit sign, Cruise badge, NOAA alerts, destination weather, fuel range, and truck vitals.
+- **CB Radio Voice Weather Co-Pilot:** Optional offline neural voices with walkie-talkie radio DSP for weather shifts, icy roads, state-line welcomes, NOAA advisories, and delivery milestones—playable on your phone, PC speakers, or both.
+- **Smart Time Sync & Seasonal Daylight:** Keeps ATS's sun/season synced to today's real calendar and pauses clock sync during deliveries so truck-stop sleeping and deadlines work normally.
+
+---
+
+## Quick Setup
+
+1. **Download & Unzip** the latest release from [GitHub Releases](https://github.com/n3rdyj/ats-live-weather/releases/latest) into any folder on your Windows PC.
+   - *(Optional)* Download 64-bit `scs-telemetry.dll` from [RenCloud's scs-sdk-plugin](https://github.com/RenCloud/scs-sdk-plugin/releases) and place it next to `ATS-Live-Weather.exe` for 1-click install.
+2. **Run `ATS-Live-Weather.exe`** *(if Windows SmartScreen prompts, click **More info → Run anyway**)*.
+3. **Complete the 1-Click Setup Checklist** (opens automatically on first run):
+   - **Enable Developer Console** (`g_developer` & `g_console` in `config.cfg`, with automatic backup).
+   - **Install Telemetry DLL** into `<ATS>\bin\win_x64\plugins\`.
+   - **Install Companion `.scs` Mod** into `Documents\American Truck Simulator\mod\`.
 4. **In-Game ATS Settings:**
-   - Open **Mod Manager** and activate **ATS Live Weather Companion (Seasons & Storms)** near the **top** of your load order (above map and graphics mods).
-   - In **Options → Graphics**, use **Borderless Windowed / Windowed** mode (uncheck exclusive Fullscreen) so the floating In-Game HUD renders cleanly on top of ATS.
-   - Launch into your truck cab, press **`Ctrl + Shift + M`**, and make sure **Live Control: ON** is green.
+   - Enable **ATS Live Weather Companion** near the **top** of your Mod Manager load order.
+   - Set **Options → Graphics** to **Borderless Windowed / Windowed** (not exclusive Fullscreen) so the floating PC HUD stays visible on top of ATS.
 
 ---
 
-## In-Game HUD & Hotkeys
+## Using the App
 
-While sitting in ATS, the compact corner HUD is **click-through** and never steals focus from your wheel or pedals.
+### In-Game Hotkeys
+| Hotkey | Action |
+|---|---|
+| **`Ctrl + Shift + M`** | Open / close the clickable **In-Game Menu** (Esc to return to ATS) |
+| **`Ctrl + Shift + H`** | Show / hide the floating PC HUD |
+| **`Ctrl + Shift + S`** | Force-sync live weather now |
+| **`Ctrl + Shift + T`** | Sync real-world local time once (while parked) |
 
-- **`Ctrl + Shift + M`** — Open / close the clickable **In-Game Menu** (frees your mouse cursor cleanly so you can test weather profiles, sync weather/time, toggle Wheel-Safe Mode, move the HUD corner, or quit). Press **Esc** or **Hide Menu** to return straight to ATS.
-- **`Ctrl + Shift + H`** — Show / hide the In-Game HUD completely (the app keeps running silently in the System Tray).
-- **`Ctrl + Shift + S`** — Sync live real-world weather immediately (**instant** transition).
-- **`Ctrl + Shift + T`** — Sync real-world local time once.
+### System Tray & PC HUD
+- **Left-click** the tray icon to toggle the In-Game Menu; **right-click** for quick toggles (**Start with Windows**, **Auto-Hide When ATS Closed**, **Web Setup Dashboard**, or **Quit**).
+- Customize HUD **Style** (*Slim 1-Line Visor* or *Standard*), **Position** (6 snap spots including *Top-Center* for triple monitors), and **Opacity** (`70%` / `85%` / `95%`) in the In-Game Menu or Web Dashboard.
 
-### System Tray Icon (Near Your Windows Clock)
-- **Left-click** the tray icon to toggle the In-Game Menu.
-- **Right-click** the tray icon for quick toggles—including **Start Automatically with Windows** and **Auto-Hide HUD When ATS Closed**—plus **Open Full Setup & Web Dashboard** or **Quit ATS Live Weather**.
-- **Auto-Hide Dormant Mode (ON by default):** While ATS is closed, the HUD stays completely invisible (~0% CPU) and appears automatically the moment ATS connects.
-- **Built-in Update Checker:** Automatically checks [GitHub Releases](https://github.com/n3rdyj/ats-live-weather/releases/latest) at startup (only shows a popup when ATS isn't running so it never interrupts driving) and adds a 1-click download button inside the In-Game Menu, System Tray, and Web Dashboard whenever a new version is published.
-- **Single-instance protection:** Double-clicking the `.exe` while it's already running won't launch a conflicting second copy.
+### Phone / Tablet Companion
+- Open the Web Dashboard from the System Tray and enable **Phone / Tablet Companion** (use **1-Click Secure HTTPS Tunnel** if your phone and PC are on different Wi-Fi/VLAN subnets), then scan the QR code.
 
----
-
-## Key Realism Features
-
-### Wheel-Safe Mode (ON by Default)
-Designed for steering wheel, pedal, and H-pattern shifter rigs:
-- While your truck is moving (> ~1 mph), **ATS Live Weather never pops the console open** so your steering and shifting are never interrupted.
-- Any live weather change queues silently and applies the moment you stop at a red light, toll booth, weigh station, or truck stop (1-second stop detection).
-
-### 6 Live Weather Profiles & Natural Rain Ramps
-Pulls **live US airport observations (METAR/ASOS)** directly from the official **NOAA National Weather Service (`api.weather.gov`)**—with automatic **Open-Meteo** fallback for Canada/Mexico or offline stations—every ~30 km (~19 real-world miles) or 5 minutes, displaying the real nearest **City, State & Airport Station** (e.g., `Sandpoint, ID (KSZT)`) right on your HUD:
-
-| Live Weather | ATS Weather | Default Skybox |
-|---|---|---|
-| Clear Sky | `0` (Dry) | `1` |
-| Partly Cloudy | `0` (Dry) | `0` |
-| Overcast | `0` (Dry) | `2` |
-| Fog / Mist | `0` (Dry) | `3` |
-| Light / Moderate Rain | `1` (Rain) | Gradual natural ramp (`1` on instant) |
-| Heavy Storm / Thunderstorm | `1` (Rain) | Gradual natural ramp (`3` on instant) |
-
-- **Gradual (`i`) transitions** (default) skip `g_set_skybox` when ramping into rain so ATS's clouds darken and drizzle builds naturally as you return to highway speed.
-- If you drive straight into a rainy destination yard without stopping along the way (especially when walking around at 1:1 time with mods like `TMRealWalk`), press **`Ctrl + Shift + S`** to snap immediately into live rain.
-- Every script run writes clean `[ATSLiveWeather]` tags to ATS's console via `exec /home/0.cfg`.
-
-### Smart "Between Jobs Only" Time Sync & Sleep Compatibility
-- **Between Jobs Only (Recommended):** Automatically locks time sync **OFF** while you're hauling an active delivery (`On Delivery`), so truck-stop sleeping (+10 hr rest) and delivery deadlines work 100% normally. Once you drop off your trailer (`Between Jobs`), ATS's clock automatically resyncs to real-world local time for your truck's timezone!
-- **World of Trucks (External Contracts) Tip:** Online External Contracts count down in real-world hours instead of in-game hours, so you can sleep at truck stops and press **`Ctrl + Shift + T`** afterward to jump right back to real-world time with zero late-delivery penalty.
+### Convoy Multiplayer
+- **`ats_live_weather_companion.scs`** is Convoy-optional (`mp_mod_optional: true`), so friends without it won't be blocked.
+- **Dedicated Servers / Joining Clients:** Set **Live Control → OFF** and **Time Sync → Off** to keep the live weather HUD and phone dash without fighting the server.
+- **P2P Convoy Host:** Only the host should keep **Live Control → ON** (with **Time Sync → Off**).
 
 ---
 
-## Convoy Multiplayer & Dedicated Servers
+## Updating
 
-- **`ats_live_weather_companion.scs` is Convoy-Optional (`mp_mod_optional: true`):**
-  - Dedicated server admins can place `ats_live_weather_companion.scs` on the server (and set `mods_optioning: true` in `server_config.sii`) so everyone gets real-world seasonal daylight and boosted storms without blocking players who don't have it installed.
-- **Joining a Dedicated Server (`amtrucks_server`):**
-  - Because the dedicated server controls global time and weather for all players, set **Time Sync → `Off`** and **Live Control → `OFF (Dry-Run)`** so you keep the live GPS weather/temp/local-time HUD without fighting the server. Server moderators can type `/set_time HH:MM` in Convoy chat to sync the server's clock.
-- **Peer-to-Peer Convoy (Hosted Inside ATS):**
-  - Only the **Host** should have **Live Control → `ON`** (with **Time Sync → `Off`** and **Wheel-Safe Mode → `ON`**) so the host's live GPS weather syncs across the convoy. Joining clients should set **Live Control → `OFF`**.
+- ATS Live Weather automatically checks [GitHub Releases](https://github.com/n3rdyj/ats-live-weather/releases/latest) at startup and when ATS launches, showing an update banner when a newer version is available.
+- **To update:**
+  1. Right-click the System Tray icon → **Quit ATS Live Weather**.
+  2. Replace `ATS-Live-Weather.exe` with the new `.exe` from the latest release zip (your saved settings are preserved).
+  3. Relaunch `ATS-Live-Weather.exe` (and click **Install / Update .scs Mod** if the release notes mention a `.scs` update).
 
 ---
 
 ## Troubleshooting
 
-- **In-Game HUD doesn't show over ATS:** Switch ATS from exclusive Fullscreen to **Borderless Windowed / Windowed** in Options → Graphics.
-- **Console doesn't open automatically:** Make sure **Live Control** is **ON**, ATS isn't sitting in the Escape pause menu, and if you run Steam/ATS as **Administrator**, run `ATS-Live-Weather.exe` as **Administrator** too.
-- **Using a graphics/weather mod (Weather 4.0 16K, Weather 3.x, Grimes, PNG, JBX):** Leave **8K / 16K Texture Mod Delay** set to **ON** in Web Setup (on by default) so ATS finishes loading heavy skyboxes before closing the console, and either customize skybox numbers or turn **Skybox Control (`g_set_skybox`)** OFF to let your graphics mod pick its own skyboxes naturally.
-
----
-
-## Building from Source (Developers)
-
-```bash
-# Run unit tests
-go test -v ./...
-
-# Build standalone Windows 64-bit GUI .exe (no CMD window)
-GOOS=windows GOARCH=amd64 go build -ldflags="-H=windowsgui -s -w" -o dist/ATS-Live-Weather.exe .
-
-# Build Linux 64-bit binary
-GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o dist/ATS-Live-Weather-linux .
-
-# Generate fresh companion .scs mod for today's date
-./dist/ATS-Live-Weather-linux --build-mod dist/ats_live_weather_companion.scs
-```
+- **Floating PC HUD isn't showing over ATS:** Switch ATS from exclusive Fullscreen to **Borderless Windowed** in **Options → Graphics**.
+- **Weather/Time isn't syncing into ATS:** Make sure **Live Control** is **ON**, ATS isn't paused in the Escape menu, and if Steam/ATS runs as **Administrator**, run `ATS-Live-Weather.exe` as **Administrator** too.
+- **Using heavy graphics/skybox mods (PNG, JBX, Weather 4.0, SnowyMoon):** Keep **8K / 16K Texture Mod Delay** enabled in Web Setup, and either customize your skybox numbers or turn **Skybox Control** OFF to let your graphics mod choose skyboxes naturally.
+- **Want falling snow instead of rain in freezing weather:** Install a regional snowfall mod (such as **Original SCS Snow Add-On** on Steam Workshop) and place it **above** your graphics mod in Mod Manager.
+- **Phone won't load the local LAN QR code:** Switch to **1-Click Secure HTTPS Tunnel** in the Phone / Tablet Companion card (no router port forwarding or firewall tweaks required).
+- **CB Radio voice takes a few seconds the first time:** Each neural voice downloads once to your PC (~10 seconds), then plays locally offline in under a second. You can also drop extra Piper `.onnx` + `.onnx.json` voice files into the app's `voices/models/` folder.

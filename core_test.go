@@ -666,3 +666,52 @@ func TestCBRadioDSPAndMessageFormatting(t *testing.T) {
 		t.Fatalf("CB DSP output WAV did not parse cleanly: err=%v sr=%d len=%d", err, outSR, len(parsed))
 	}
 }
+
+func TestTruckVitalsDeliveryBufferAndAlerts(t *testing.T) {
+	// 1. Decode live truck vitals (fuel, range, MPG, cruise, air brakes, health, delivery buffer)
+	buf := make([]byte, 4400)
+	buf[0] = 1                                                              // sdkActive
+	binary.LittleEndian.PutUint32(buf[64:68], 1000)                         // gameTime = 1000 min
+	binary.LittleEndian.PutUint32(buf[88:92], 1240)                         // delivery deadline = 1240 min (+240m remaining)
+	binary.LittleEndian.PutUint32(buf[704:708], math.Float32bits(908.5))    // fuelCapacity = ~240 gal
+	binary.LittleEndian.PutUint32(buf[948:952], math.Float32bits(29.0576))  // speed = 65 mph
+	binary.LittleEndian.PutUint32(buf[988:992], math.Float32bits(29.0576))  // cruise = 65 mph
+	binary.LittleEndian.PutUint32(buf[992:996], math.Float32bits(118.4))    // airPressure = 118 PSI
+	binary.LittleEndian.PutUint32(buf[1000:1004], math.Float32bits(454.25)) // fuel = ~120 gal (50%)
+	binary.LittleEndian.PutUint32(buf[1004:1008], math.Float32bits(0.345))  // ~6.8 MPG (L/km)
+	binary.LittleEndian.PutUint32(buf[1008:1012], math.Float32bits(804.67)) // fuelRange = 500 mi (km)
+	binary.LittleEndian.PutUint32(buf[1036:1040], math.Float32bits(0.06))   // 6% engine wear -> 94% health
+	binary.LittleEndian.PutUint32(buf[1064:1068], math.Float32bits(7200.0)) // routeTime = 120m -> buffer = +120m
+	buf[4300] = 1                                                           // onJob = true
+
+	f := ParseSCSTelemetryBytes(buf)
+	if f.CruiseMph != 65 || f.AirPressurePSI != 118 || f.FuelPct != 50 || f.FuelRangeMiles != 500 || f.TruckHealthPct != 94 {
+		t.Fatalf("unexpected truck vitals parse: %+v", f)
+	}
+	if math.Abs(f.SpeedMph-65.0) > 0.2 || f.FuelMPG < 6.5 || f.FuelMPG > 7.1 {
+		t.Fatalf("unexpected speed/MPG parse: speed=%.1f mpg=%.2f", f.SpeedMph, f.FuelMPG)
+	}
+	if !f.HasDeliveryBuffer || f.DeliveryBufferMin != 120 {
+		t.Fatalf("expected +120m delivery buffer, got has=%v min=%d", f.HasDeliveryBuffer, f.DeliveryBufferMin)
+	}
+
+	// World of Trucks External Contract has deliveryTimeAbs == 0 -> must hide delivery buffer cleanly
+	binary.LittleEndian.PutUint32(buf[88:92], 0)
+	fWot := ParseSCSTelemetryBytes(buf)
+	if fWot.HasDeliveryBuffer {
+		t.Fatalf("expected WoT zero deliveryTimeAbs to hide delivery buffer, got %+v", fWot)
+	}
+
+	// 2. State-Line & NOAA Alert CB Radio callout formatting + US state lookup
+	if USStateFullName("MT") != "Montana" || USStateFullName("co") != "Colorado" {
+		t.Fatalf("unexpected USStateFullName lookup: MT=%q CO=%q", USStateFullName("MT"), USStateFullName("co"))
+	}
+	stateMsg := FormatCBMessage("state_line", "trucker", "Denver (KDEN)", "Light Snow", "CO", 24.0, true, 0)
+	if !strings.Contains(stateMsg, "Welcome to Colorado") || !strings.Contains(stateMsg, "Denver") || !strings.Contains(stateMsg, "24 degrees") {
+		t.Fatalf("unexpected state_line CB message: %q", stateMsg)
+	}
+	alertMsg := FormatCBMessage("alert", "storm", "Cheyenne (KCYS)", "Windy", "High-Profile Crosswind Advisory", 28.0, false, 0)
+	if !strings.Contains(alertMsg, "priority alert") || !strings.Contains(alertMsg, "High-Profile Crosswind Advisory") || strings.Contains(alertMsg, "KCYS") {
+		t.Fatalf("unexpected alert CB message: %q", alertMsg)
+	}
+}
