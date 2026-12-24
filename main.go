@@ -87,6 +87,7 @@ type AppState struct {
 	truckMoving          bool
 	weather              *WeatherReport
 	routeMgr             *RouteManager
+	cbHub                *CBAudioHub
 	lanServer            *LANServerManager
 	tunnelMgr            *TunnelManager
 	localBaseURL         string
@@ -148,9 +149,14 @@ func newAppState(demoMode, offlineMode bool) *AppState {
 		demo:             NewDemoSimulator(),
 		routeMgr:         NewRouteManager(),
 		cbAnnouncedMiles: map[int]bool{},
-		updateInfo:  UpdateInfo{CurrentVersion: AppVersion, DownloadURL: GitHubReleasesPageURL},
-		settingsLoc: loc,
+		updateInfo:       UpdateInfo{CurrentVersion: AppVersion, DownloadURL: GitHubReleasesPageURL},
+		settingsLoc:      loc,
 	}
+	s.cbHub = NewCBAudioHub(func(msg string) {
+		s.mu.Lock()
+		s.addLog(msg)
+		s.mu.Unlock()
+	})
 	s.loadSettings()
 	if demoMode {
 		s.settings.DemoMode = true
@@ -201,6 +207,9 @@ func (s *AppState) loadSettings() {
 		}
 		if s.settings.CB.Persona == "" {
 			s.settings.CB.Persona = "dispatcher"
+		}
+		if s.settings.CB.VoiceID == "" {
+			s.settings.CB.VoiceID = "ryan"
 		}
 		if s.settings.CB.Tone == "" {
 			s.settings.CB.Tone = "normal"
@@ -912,7 +921,7 @@ func (s *AppState) TriggerForceTime() ActionResult {
 	return ActionResult{OK: true, State: "syncing", Message: "Syncing ATS clock to " + timeStr + "..."}
 }
 
-func (s *AppState) TriggerTestCBOnPC() ActionResult {
+func (s *AppState) TriggerTestCB(forceOutput string) ActionResult {
 	s.mu.Lock()
 	cfg := s.settings.CB
 	city := "Des Moines"
@@ -930,22 +939,36 @@ func (s *AppState) TriggerTestCBOnPC() ActionResult {
 			desc = s.weather.ProfileLabel
 		}
 	}
+	vDef, _ := FindNeuralVoice(cfg.VoiceID)
+	installed := isVoiceInstalled(vDef)
 	msg := FormatCBMessage("weather", cfg.Persona, city, desc, "", tempF, icy, 0)
-	s.addLog("CB Radio (PC Test): " + msg)
+	s.addLog(fmt.Sprintf("CB Radio Test (%s): %s", vDef.Label, msg))
 	s.mu.Unlock()
 
 	go func() {
-		if err := SpeakPCVoice(msg, cfg); err != nil {
+		if _, err := s.cbHub.Broadcast(msg, cfg, forceOutput); err != nil {
 			s.mu.Lock()
-			s.addLog("CB Radio PC playback error: " + err.Error())
+			s.addLog("CB Radio playback error: " + err.Error())
 			s.mu.Unlock()
 		}
 	}()
-	return ActionResult{OK: true, State: "applied", Message: "📻 Transmitting CB Radio on PC speakers..."}
+
+	if !installed {
+		return ActionResult{
+			OK:      true,
+			State:   "syncing",
+			Message: fmt.Sprintf("⬇️ First-time download for %s — playing automatically in a few seconds...", vDef.Label),
+		}
+	}
+	return ActionResult{
+		OK:      true,
+		State:   "applied",
+		Message: fmt.Sprintf("📻 Transmitting %s...", vDef.Label),
+	}
 }
 
 func (s *AppState) checkPCCBTriggersLocked(frame TelemetryFrame) {
-	if s.weather == nil {
+	if s.weather == nil || s.cbHub == nil {
 		return
 	}
 	cat := s.weather.Category
@@ -975,22 +998,33 @@ func (s *AppState) checkPCCBTriggersLocked(frame TelemetryFrame) {
 	}
 
 	cfg := s.settings.CB
-	playOnPC := cfg.Enabled && (cfg.Output == "pc" || cfg.Output == "both")
+	if !cfg.Enabled {
+		// Keep tracking state cleanly while muted so unmuting doesn't replay stale events
+		s.cbLastCategory = cat
+		s.cbLastIcy = icy
+		if frame.OnJob && dest != "" {
+			s.cbLastDestKey = dest
+		} else {
+			s.cbLastDestKey = ""
+			s.cbAnnouncedMiles = map[int]bool{}
+		}
+		return
+	}
 
 	if cat != "" && cat != s.cbLastCategory {
 		s.cbLastCategory = cat
-		if playOnPC && cfg.AlertWeather {
+		if cfg.AlertWeather {
 			msg := FormatCBMessage("weather", cfg.Persona, city, desc, dest, tempF, icy, 0)
-			s.addLog("CB Radio (PC): " + msg)
-			go func(text string, c CBVoiceSettings) { _ = SpeakPCVoice(text, c) }(msg, cfg)
+			s.addLog("CB Radio: " + msg)
+			go func(text string, c CBVoiceSettings) { _, _ = s.cbHub.Broadcast(text, c, "") }(msg, cfg)
 		}
 		s.cbLastIcy = icy
 	} else if icy && !s.cbLastIcy {
 		s.cbLastIcy = true
-		if playOnPC && cfg.AlertIce {
+		if cfg.AlertIce {
 			msg := FormatCBMessage("ice", cfg.Persona, city, desc, dest, tempF, true, 0)
-			s.addLog("CB Radio (PC): " + msg)
-			go func(text string, c CBVoiceSettings) { _ = SpeakPCVoice(text, c) }(msg, cfg)
+			s.addLog("CB Radio: " + msg)
+			go func(text string, c CBVoiceSettings) { _, _ = s.cbHub.Broadcast(text, c, "") }(msg, cfg)
 		}
 	} else if !icy {
 		s.cbLastIcy = false
@@ -1005,13 +1039,13 @@ func (s *AppState) checkPCCBTriggersLocked(frame TelemetryFrame) {
 					s.cbAnnouncedMiles[m] = true
 				}
 			}
-		} else if miles > 0 && playOnPC && cfg.AlertMiles {
+		} else if miles > 0 && cfg.AlertMiles {
 			for _, m := range []int{100, 50, 25, 10} {
 				if miles <= float64(m) && !s.cbAnnouncedMiles[m] {
 					s.cbAnnouncedMiles[m] = true
 					msg := FormatCBMessage("milestone", cfg.Persona, city, desc, dest, tempF, icy, m)
-					s.addLog("CB Radio (PC): " + msg)
-					go func(text string, c CBVoiceSettings) { _ = SpeakPCVoice(text, c) }(msg, cfg)
+					s.addLog("CB Radio: " + msg)
+					go func(text string, c CBVoiceSettings) { _, _ = s.cbHub.Broadcast(text, c, "") }(msg, cfg)
 					break
 				}
 			}
@@ -1031,6 +1065,11 @@ func (s *AppState) applyCBPatchLocked(p *CBVoiceSettings) {
 	}
 	if p.Persona == "dispatcher" || p.Persona == "trucker" || p.Persona == "copilot" || p.Persona == "storm" {
 		s.settings.CB.Persona = p.Persona
+	}
+	if p.VoiceID != "" {
+		if v, ok := FindNeuralVoice(p.VoiceID); ok {
+			s.settings.CB.VoiceID = v.ID
+		}
 	}
 	if p.Tone == "deep" || p.Tone == "normal" || p.Tone == "bright" {
 		s.settings.CB.Tone = p.Tone
@@ -1147,6 +1186,7 @@ func main() {
 	})
 	tunnelMux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		routeSnap := app.routeMgr.Snapshot()
+		cbMeta := app.cbHub.Meta()
 		app.mu.Lock()
 		payload := map[string]any{
 			"version":           AppVersion,
@@ -1159,6 +1199,7 @@ func main() {
 			"truckMoving":       app.truckMoving,
 			"weather":           app.weather,
 			"route":             routeSnap,
+			"cbAudio":           cbMeta,
 			"pendingManual":     app.pendingManualSummary,
 			"pendingAutoReason": app.pendingAutoReason,
 			"lastAction": map[string]any{
@@ -1212,12 +1253,29 @@ func main() {
 	})
 	tunnelMux.HandleFunc("/api/cb/voices", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"voices": ListPCVoices()})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"neuralVoices": ListNeuralVoices(),
+			"voices":       ListPCVoices(),
+		})
 	})
 	tunnelMux.HandleFunc("/api/cb/test", func(w http.ResponseWriter, r *http.Request) {
-		res := app.TriggerTestCBOnPC()
+		var req struct {
+			ForceOutput string `json:"forceOutput"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		res := app.TriggerTestCB(req.ForceOutput)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
+	})
+	tunnelMux.HandleFunc("/api/cb/audio", func(w http.ResponseWriter, r *http.Request) {
+		_, wav := app.cbHub.LatestWAV()
+		if len(wav) < 44 {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(wav)
 	})
 	tunnelMux.HandleFunc("/api/force-weather", func(w http.ResponseWriter, r *http.Request) {
 		res := app.TriggerForceWeather()
@@ -1284,6 +1342,7 @@ func main() {
 
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		routeSnap := app.routeMgr.Snapshot()
+		cbMeta := app.cbHub.Meta()
 		app.mu.Lock()
 		setupSt, autoStart := app.getSetupCachedLocked()
 		tInfo := app.lanServer.Info(app.settings.TabletMode, app.localBaseURL)
@@ -1299,6 +1358,7 @@ func main() {
 			"truckMoving":       app.truckMoving,
 			"weather":           app.weather,
 			"route":             routeSnap,
+			"cbAudio":           cbMeta,
 			"tablet":            tInfo,
 			"tunnel":            tunInfo,
 			"setup":             setupSt,
@@ -1470,13 +1530,31 @@ func main() {
 
 	mux.HandleFunc("/api/cb/voices", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"voices": ListPCVoices()})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"neuralVoices": ListNeuralVoices(),
+			"voices":       ListPCVoices(),
+		})
 	})
 
 	mux.HandleFunc("/api/cb/test", func(w http.ResponseWriter, r *http.Request) {
-		res := app.TriggerTestCBOnPC()
+		var req struct {
+			ForceOutput string `json:"forceOutput"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		res := app.TriggerTestCB(req.ForceOutput)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
+	})
+
+	mux.HandleFunc("/api/cb/audio", func(w http.ResponseWriter, r *http.Request) {
+		_, wav := app.cbHub.LatestWAV()
+		if len(wav) < 44 {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(wav)
 	})
 
 	mux.HandleFunc("/api/setup/enable-console", func(w http.ResponseWriter, r *http.Request) {

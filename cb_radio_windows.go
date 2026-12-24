@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -16,15 +17,16 @@ var (
 	winmmDLL       = syscall.NewLazyDLL("winmm.dll")
 	procPlaySoundW = winmmDLL.NewProc("PlaySoundW")
 
-	cbSpeakMu      sync.Mutex
+	cbSynthMu      sync.Mutex
+	cbPlayMu       sync.Mutex
 	pcVoicesMu     sync.Mutex
 	pcVoicesLoaded bool
 	pcVoicesCache  []PCVoiceInfo
 )
 
 const (
-	sndSync     = 0x0000
-	sndMemory   = 0x0004
+	sndSync      = 0x0000
+	sndMemory    = 0x0004
 	sndNoDefault = 0x0002
 )
 
@@ -68,93 +70,151 @@ func ListPCVoices() []PCVoiceInfo {
 	return list
 }
 
-func escapeXMLText(s string) string {
-	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;")
-	return r.Replace(s)
-}
-
 func escapePSQuote(s string) string {
 	return strings.ReplaceAll(s, "'", "''")
 }
 
-// SpeakPCVoice synthesizes text using Windows SAPI5, passes it through our pure-Go CB Radio
-// walkie-talkie bandpass/squelch/roger-beep DSP, and plays it natively through PC speakers/headset.
-func SpeakPCVoice(text string, cfg CBVoiceSettings) error {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return nil
+func piperLengthScaleForPersona(persona string) string {
+	switch persona {
+	case "trucker":
+		return "1.12" // Laid-back veteran trucker drawl
+	case "storm":
+		return "0.90" // Urgent brisk weather-radio cadence
+	case "dispatcher":
+		return "0.96" // Crisp radio dispatch pacing
+	default:
+		return "1.00"
 	}
+}
 
-	cbSpeakMu.Lock()
-	defer cbSpeakMu.Unlock()
-
-	tmpFile, err := os.CreateTemp("", "ats_lw_cb_*.wav")
+func synthesizeWithPiper(piperExe, onnxPath, jsonPath, text, persona string) ([]byte, error) {
+	tmpFile, err := os.CreateTemp("", "ats_lw_piper_*.wav")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	wavPath := tmpFile.Name()
 	_ = tmpFile.Close()
 	defer os.Remove(wavPath)
 
-	// Map persona + tone to SAPI speech rate (-3..+3) and SSML prosody pitch
+	cmd := exec.Command(
+		piperExe,
+		"--model", onnxPath,
+		"--config", jsonPath,
+		"--length_scale", piperLengthScaleForPersona(persona),
+		"--output_file", wavPath,
+	)
+	cmd.Dir = filepath.Dir(piperExe)
+	cmd.Stdin = strings.NewReader(text + "\n")
+	hideCmdWindow(cmd)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("piper synthesis failed: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	raw, err := os.ReadFile(wavPath)
+	if err != nil || len(raw) < 44 {
+		return nil, fmt.Errorf("piper produced empty wav")
+	}
+	return raw, nil
+}
+
+func synthesizeWithSAPI5(text string, cfg CBVoiceSettings, wantGender string) ([]byte, error) {
+	tmpFile, err := os.CreateTemp("", "ats_lw_sapi_*.wav")
+	if err != nil {
+		return nil, err
+	}
+	wavPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	defer os.Remove(wavPath)
+
 	rate := 0
-	pitchPct := 0
 	switch cfg.Persona {
 	case "dispatcher":
 		rate = 1
-		pitchPct = -3
 	case "trucker":
 		rate = -1
-		pitchPct = -12
 	case "storm":
 		rate = 2
-		pitchPct = 2
 	}
-	switch cfg.Tone {
-	case "deep":
-		pitchPct -= 14
-	case "bright":
-		pitchPct += 14
-	}
-
-	pitchAttr := fmt.Sprintf("%+d%%", pitchPct)
-	ssml := fmt.Sprintf(`<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><prosody pitch='%s'>%s</prosody></speak>`,
-		pitchAttr, escapeXMLText(text))
 
 	voiceSel := ""
 	if strings.TrimSpace(cfg.PCVoice) != "" {
 		voiceSel = fmt.Sprintf("try { $s.SelectVoice('%s') } catch {}; ", escapePSQuote(cfg.PCVoice))
+	} else if wantGender == "Male" || wantGender == "Female" {
+		voiceSel = fmt.Sprintf("try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::%s) } catch {}; ", wantGender)
 	}
 
 	ps := fmt.Sprintf(
-		"Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; %s$s.Rate = %d; $s.Volume = 100; $s.SetOutputToWaveFile('%s'); try { $s.SpeakSsml('%s') } catch { $s.Speak('%s') }; $s.Dispose()",
+		"Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; %s$s.Rate = %d; $s.Volume = 100; $s.SetOutputToWaveFile('%s'); $s.Speak('%s'); $s.Dispose()",
 		voiceSel,
 		rate,
 		escapePSQuote(wavPath),
-		escapePSQuote(ssml),
 		escapePSQuote(text),
 	)
 
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps)
 	hideCmdWindow(cmd)
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("Windows speech synthesis failed: %w", err)
+		return nil, fmt.Errorf("Windows speech synthesis failed: %w", err)
+	}
+	raw, err := os.ReadFile(wavPath)
+	if err != nil || len(raw) < 44 {
+		return nil, fmt.Errorf("SAPI5 produced empty wav")
+	}
+	return raw, nil
+}
+
+// SynthesizeCBWav renders a realistic human neural voice (Piper ONNX — auto-downloaded once per voice)
+// with graceful Windows SAPI5 fallback, then applies our real 340-2550 Hz CB walkie-talkie DSP.
+func SynthesizeCBWav(hub *CBAudioHub, text string, cfg CBVoiceSettings) ([]byte, string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, "", fmt.Errorf("empty text")
 	}
 
-	rawWAV, err := os.ReadFile(wavPath)
-	if err != nil || len(rawWAV) < 44 {
-		return fmt.Errorf("speech WAV missing or empty")
+	vDef, _ := FindNeuralVoice(cfg.VoiceID)
+	var rawWAV []byte
+	voiceUsed := vDef.Label
+
+	cbSynthMu.Lock()
+	defer cbSynthMu.Unlock()
+
+	if hub != nil {
+		if piperExe, onnxPath, jsonPath, err := hub.EnsureNeuralVoiceReady(vDef.ID); err == nil {
+			if wav, pErr := synthesizeWithPiper(piperExe, onnxPath, jsonPath, text, cfg.Persona); pErr == nil {
+				rawWAV = wav
+			} else {
+				hub.logf("CB Radio: Piper run error (%v) — using Windows voice fallback", pErr)
+			}
+		} else {
+			hub.logf("CB Radio: Neural voice download skipped (%v) — using Windows voice fallback", err)
+		}
 	}
 
-	finalWAV, err := ApplyCBRadioDSP(rawWAV, cfg.RadioFX)
+	if len(rawWAV) < 44 {
+		var err error
+		rawWAV, err = synthesizeWithSAPI5(text, cfg, vDef.Gender)
+		if err != nil {
+			return nil, "", err
+		}
+		voiceUsed = "Windows " + vDef.Gender + " Voice"
+	}
+
+	finalWAV, err := ApplyCBRadioDSP(rawWAV, cfg.RadioFX, cfg.Tone)
 	if err != nil || len(finalWAV) < 44 {
 		finalWAV = rawWAV
 	}
+	return finalWAV, voiceUsed, nil
+}
 
+// PlayWAVOnPC plays a finished PCM WAV buffer directly from memory through Windows speakers/headset.
+func PlayWAVOnPC(wav []byte) {
+	if len(wav) < 44 {
+		return
+	}
+	cbPlayMu.Lock()
+	defer cbPlayMu.Unlock()
 	procPlaySoundW.Call(
-		uintptr(unsafe.Pointer(&finalWAV[0])),
+		uintptr(unsafe.Pointer(&wav[0])),
 		0,
 		uintptr(sndMemory|sndSync|sndNoDefault),
 	)
-	return nil
 }

@@ -597,17 +597,31 @@ func TestFreezingUnknownPrecipUpgradesToSnow(t *testing.T) {
 }
 
 func TestCBRadioDSPAndMessageFormatting(t *testing.T) {
-	// 1. Persona formatting strips station code cleanly and adds icy warning
+	// 1. Distinct persona formatting strips station code cleanly and adds icy warning
 	msg := FormatCBMessage("weather", "dispatcher", "Des Moines (KDSM)", "Light Snow", "", 21.4, true, 0)
-	if !strings.Contains(msg, "Breaker 1 9") || !strings.Contains(msg, "Des Moines") || strings.Contains(msg, "KDSM") || !strings.Contains(msg, "icy road") {
+	if !strings.Contains(msg, "Dispatch") || !strings.Contains(msg, "Des Moines") || strings.Contains(msg, "KDSM") || !strings.Contains(msg, "icy road") {
 		t.Fatalf("unexpected dispatcher CB message: %q", msg)
+	}
+	msgTrucker := FormatCBMessage("weather", "trucker", "Des Moines (KDSM)", "Light Snow", "", 21.4, false, 0)
+	if !strings.Contains(msgTrucker, "Breaker one nine") || !strings.Contains(msgTrucker, "shiny side up") {
+		t.Fatalf("unexpected trucker CB message: %q", msgTrucker)
 	}
 	msgMile := FormatCBMessage("milestone", "trucker", "Greeley", "Overcast", "Denver", 32.0, false, 50)
 	if !strings.Contains(msgMile, "50 miles") || !strings.Contains(msgMile, "Denver") {
 		t.Fatalf("unexpected milestone CB message: %q", msgMile)
 	}
 
-	// 2. Pure-Go CB Radio bandpass + PTT squelch + roger beep DSP outputs valid extended PCM16 WAV
+	// 2. Neural voice catalog contains distinct US/UK/Scottish male & female voices
+	voices := ListNeuralVoices()
+	if len(voices) < 8 {
+		t.Fatalf("expected at least 8 curated neural voices, got %d", len(voices))
+	}
+	vAlan, ok := FindNeuralVoice("alan")
+	if !ok || vAlan.Accent != "UK" || vAlan.Gender != "Male" {
+		t.Fatalf("unexpected Alan voice lookup: %+v ok=%v", vAlan, ok)
+	}
+
+	// 3. Pure-Go CB Radio bandpass + pitch shift + PTT squelch + roger beep DSP outputs valid PCM16 WAV
 	sr := 22050
 	rawSamples := make([]float64, sr/2) // 0.5s sine tone voice surrogate
 	for i := range rawSamples {
@@ -615,14 +629,18 @@ func TestCBRadioDSPAndMessageFormatting(t *testing.T) {
 	}
 	rawWAV := encodeMonoPCM16WAV(rawSamples, sr)
 
-	outWAV, err := ApplyCBRadioDSP(rawWAV, true)
+	outWAV, err := ApplyCBRadioDSP(rawWAV, true, "normal")
 	if err != nil {
-		t.Fatalf("ApplyCBRadioDSP failed: %v", err)
+		t.Fatalf("ApplyCBRadioDSP normal failed: %v", err)
 	}
 	if len(outWAV) <= len(rawWAV) {
 		t.Fatalf("expected CB DSP WAV (with squelch + roger beep) to be longer than raw WAV (%d <= %d)", len(outWAV), len(rawWAV))
 	}
-	parsed, outSR, err := parsePCM16WAV(outWAV)
+	deepWAV, err := ApplyCBRadioDSP(rawWAV, true, "deep")
+	if err != nil || len(deepWAV) <= len(outWAV) {
+		t.Fatalf("expected deep pitch shift to produce longer WAV: err=%v deep=%d norm=%d", err, len(deepWAV), len(outWAV))
+	}
+	parsed, outSR, err := parsePCM16WAV(deepWAV)
 	if err != nil || outSR != sr || len(parsed) < len(rawSamples) {
 		t.Fatalf("CB DSP output WAV did not parse cleanly: err=%v sr=%d len=%d", err, outSR, len(parsed))
 	}

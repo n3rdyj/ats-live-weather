@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.6</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.7</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -455,18 +455,26 @@
     </div>
     <div class="control-row">
       <div>
-        <strong>Radio Persona, Windows Voice &amp; Tone</strong>
-        <div class="control-sub">Choose a TruckSim-style radio personality plus any installed Windows male/female/accent voice and pitch tone.</div>
+        <strong>Studio Neural Voice, Persona &amp; Pitch Tone</strong>
+        <div id="cbDlSub" class="control-sub">9 real male/female/British/Scottish neural voices — auto-downloaded once (~60 MB) into <code>voices/</code>, then 100% offline with real 340–2550 Hz CB walkie-talkie DSP!</div>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+        <select id="cbVoiceIdSel" onchange="updatePCSettingCB({voiceId: this.value})">
+          <option value="ryan">🇺🇸 Ryan — US Male (Deep Dispatcher)</option>
+          <option value="joe">🇺🇸 Joe — US Male (Veteran Trucker)</option>
+          <option value="bryce">🇺🇸 Bryce — US Male (Crisp Co-Pilot)</option>
+          <option value="amy">🇺🇸 Amy — US Female (Warm Navigator)</option>
+          <option value="kristin">🇺🇸 Kristin — US Female (Radio Dispatch)</option>
+          <option value="alan">🇬🇧 Alan — British Male (UK Dispatch)</option>
+          <option value="northern_uk">🇬🇧 Northern UK — British Male (Rugged)</option>
+          <option value="alba">🏴󠁧󠁢󠁳󠁣󠁴󠁿 Alba — Scottish Female (UK Accent)</option>
+          <option value="cori">🇬🇧 Cori — British Female (Clear UK)</option>
+        </select>
         <select id="cbPersonaSelect" onchange="updatePCSettingCB({persona: this.value})">
           <option value="dispatcher">🚛 CB Dispatcher</option>
           <option value="trucker">🤠 Veteran Trucker</option>
           <option value="copilot">🧭 Calm Co-Pilot</option>
           <option value="storm">⛈️ Storm Spotter</option>
-        </select>
-        <select id="cbPcVoiceSel" onchange="updatePCSettingCB({pcVoice: this.value})">
-          <option value="">Default Windows Voice</option>
         </select>
         <select id="cbToneSelect" onchange="updatePCSettingCB({tone: this.value})">
           <option value="deep">🎙️ Deep Tone</option>
@@ -476,7 +484,7 @@
       </div>
     </div>
     <div class="btn-row">
-      <button class="primary" onclick="testPCVoiceCB()">🔊 Test CB Radio on PC Speakers</button>
+      <button class="primary" onclick="testPCVoiceCB('pc')">🔊 Test CB Radio on PC Speakers</button>
     </div>
   </div>
 
@@ -870,9 +878,15 @@ async function refresh() {
       document.getElementById('cbPersonaSelect').value = cb.persona || 'dispatcher';
       document.getElementById('cbToneSelect').value = cb.tone || 'normal';
       if (!window._pcVoicesLoaded) {
-        loadUIWindowsVoices(cb.pcVoice || '');
+        loadUIWindowsVoices(cb.voiceId || 'ryan');
       } else {
-        document.getElementById('cbPcVoiceSel').value = cb.pcVoice || '';
+        document.getElementById('cbVoiceIdSel').value = cb.voiceId || 'ryan';
+      }
+      const dlSub = document.getElementById('cbDlSub');
+      if (st.cbAudio && st.cbAudio.downloading && st.cbAudio.status) {
+        dlSub.innerHTML = `<span class="badge-warn">⬇️ ${st.cbAudio.status}</span>`;
+      } else {
+        dlSub.innerHTML = '9 real male/female/British/Scottish neural voices — auto-downloaded once (~60 MB) into <code>voices/</code>, then 100% offline with real 340–2550 Hz CB walkie-talkie DSP!';
       }
     }
 
@@ -941,13 +955,16 @@ async function loadUIWindowsVoices(selected) {
     const res = await fetch('/api/cb/voices');
     if (!res.ok) return;
     const data = await res.json();
-    const sel = document.getElementById('cbPcVoiceSel');
-    sel.innerHTML = '<option value="">Default Windows Voice</option>';
-    for (const v of (data.voices || [])) {
+    const sel = document.getElementById('cbVoiceIdSel');
+    const list = data.neuralVoices || [];
+    if (list.length === 0) return;
+    const flags = { US: '🇺🇸', UK: '🇬🇧', SCO: '🏴󠁧󠁢󠁳󠁣󠁴󠁿', AU: '🇦🇺' };
+    sel.innerHTML = '';
+    for (const v of list) {
       const opt = document.createElement('option');
-      opt.value = v.name;
-      opt.textContent = `[${v.culture || 'EN'} • ${v.gender || 'Voice'}] ${v.name}`;
-      if (v.name === selected) opt.selected = true;
+      opt.value = v.id;
+      opt.textContent = `${flags[v.accent] || '🎙️'} ${v.label}${v.installed ? ' ✅' : ''}`;
+      if (v.id === selected) opt.selected = true;
       sel.appendChild(opt);
     }
   } catch (e) {}
@@ -956,7 +973,7 @@ async function loadUIWindowsVoices(selected) {
 async function updatePCSettingCB(patch) {
   const cur = (currentState && currentState.settings && currentState.settings.cb)
     ? Object.assign({}, currentState.settings.cb)
-    : { enabled: false, output: 'pc', radioFx: true, persona: 'dispatcher', pcVoice: '', tone: 'normal', alertWeather: true, alertIce: true, alertMiles: true };
+    : { enabled: false, output: 'pc', radioFx: true, persona: 'dispatcher', voiceId: 'ryan', tone: 'normal', alertWeather: true, alertIce: true, alertMiles: true };
   Object.assign(cur, patch);
   await postJSON('/api/settings', { cb: cur });
   refresh();
@@ -969,8 +986,8 @@ async function togglePCSettingCB(field) {
   await updatePCSettingCB(patch);
 }
 
-async function testPCVoiceCB() {
-  await postJSON('/api/cb/test', {});
+async function testPCVoiceCB(forceOut) {
+  await postJSON('/api/cb/test', { forceOutput: forceOut || 'pc' });
   refresh();
 }
 </script>

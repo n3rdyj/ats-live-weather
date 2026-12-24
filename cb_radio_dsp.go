@@ -9,13 +9,15 @@ import (
 )
 
 // CBVoiceSettings configures the optional CB Radio / Walkie-Talkie Voice Weather Co-Pilot.
-// Works on Phone/Tablet speakers, natively through PC speakers/headset, or both simultaneously.
+// Synthesizes studio neural voices (Piper ONNX) on PC, filters through real CB bandpass DSP,
+// and streams identically to Phone/Tablet speakers, PC speakers/headset, or both.
 type CBVoiceSettings struct {
 	Enabled      bool   `json:"enabled"`
 	Output       string `json:"output"`  // "device" | "pc" | "both"
 	RadioFX      bool   `json:"radioFx"` // Walkie-talkie bandpass filter, PTT static, and roger beep
 	Persona      string `json:"persona"` // "dispatcher" | "trucker" | "copilot" | "storm"
-	PCVoice      string `json:"pcVoice"` // Installed Windows SAPI5 voice name ("" = default)
+	VoiceID      string `json:"voiceId"` // Curated neural voice ID ("ryan", "joe", "amy", "alan", "alba", ...)
+	PCVoice      string `json:"pcVoice"` // Optional Windows SAPI5 fallback voice name
 	Tone         string `json:"tone"`    // "deep" | "normal" | "bright"
 	AlertWeather bool   `json:"alertWeather"`
 	AlertIce     bool   `json:"alertIce"`
@@ -28,6 +30,7 @@ func DefaultCBVoiceSettings() CBVoiceSettings {
 		Output:       "device",
 		RadioFX:      true,
 		Persona:      "dispatcher",
+		VoiceID:      "ryan",
 		PCVoice:      "",
 		Tone:         "normal",
 		AlertWeather: true,
@@ -64,24 +67,24 @@ func FormatCBMessage(kind, persona, city, desc, dest string, tempF float64, icy 
 		}
 		switch persona {
 		case "trucker":
-			return fmt.Sprintf("10 4 driver, heads up rolling past %s. Looks like %s and %s.%s Keep the shiny side up.", cleanCity, desc, tempStr, icyNote)
+			return fmt.Sprintf("Breaker one nine, good buddy! Heads up rolling past %s. Looking at %s and %s out on the big road.%s Keep the shiny side up and the rubber side down.", cleanCity, desc, tempStr, icyNote)
 		case "storm":
-			return fmt.Sprintf("Weather radio advisory near %s. Conditions now %s at %s.%s", cleanCity, desc, tempStr, icyNote)
+			return fmt.Sprintf("Attention driver, live weather radio advisory near %s! Current conditions: %s at %s.%s Stay alert and monitor radar ahead.", cleanCity, desc, tempStr, icyNote)
 		case "copilot":
-			return fmt.Sprintf("Weather update near %s. %s, %s.%s", cleanCity, desc, tempStr, icyNote)
+			return fmt.Sprintf("Route weather update near %s. Currently %s with a temperature of %s.%s", cleanCity, desc, tempStr, icyNote)
 		default:
-			return fmt.Sprintf("Breaker 1 9, dispatch weather update near %s. %s, %s.%s Over.", cleanCity, desc, tempStr, icyNote)
+			return fmt.Sprintf("Dispatch to unit one, weather check near %s. Reporting %s, %s.%s Copy? Over.", cleanCity, desc, tempStr, icyNote)
 		}
 	case "ice":
 		switch persona {
 		case "trucker":
-			return fmt.Sprintf("Watch your brakes driver, roads are slicking up near %s at %s. Easy on the Jake brake.", cleanCity, tempStr)
+			return fmt.Sprintf("Whoa driver, ease off that throttle near %s! It is %s and slicker than glass out here. Take it easy on the Jake brake.", cleanCity, tempStr)
 		case "storm":
-			return fmt.Sprintf("Freezing road advisory near %s, %s. Reduced traction and longer braking distances active.", cleanCity, tempStr)
+			return fmt.Sprintf("Freezing road advisory near %s, %s! Reduced tire traction and extended stopping distances are now active.", cleanCity, tempStr)
 		case "copilot":
-			return fmt.Sprintf("Caution, icy road conditions near %s, %s. Longer stopping distance active.", cleanCity, tempStr)
+			return fmt.Sprintf("Caution: freezing road conditions near %s at %s. Slippery snow and ice handling is now active.", cleanCity, tempStr)
 		default:
-			return fmt.Sprintf("Breaker 1 9, icy road alert near %s, %s. Slippery snow and ice handling is active. Over.", cleanCity, tempStr)
+			return fmt.Sprintf("Dispatch priority alert, icy road conditions near %s, %s. Slippery snow and ice handling active. Over.", cleanCity, tempStr)
 		}
 	case "milestone":
 		if dest == "" {
@@ -89,11 +92,13 @@ func FormatCBMessage(kind, persona, city, desc, dest string, tempF float64, icy 
 		}
 		switch persona {
 		case "trucker":
-			return fmt.Sprintf("Almost there driver, %d miles left to %s. Running through %s at %s.", miles, dest, desc, tempStr)
+			return fmt.Sprintf("Ten four driver, you are down to %d miles out from %s! Rolling through %s at %s. Bring her home safe.", miles, dest, desc, tempStr)
+		case "storm":
+			return fmt.Sprintf("Corridor check: %d miles remaining to %s. Current weather is %s at %s.", miles, dest, desc, tempStr)
 		case "copilot":
-			return fmt.Sprintf("%d miles remaining to %s. Current weather is %s, %s.", miles, dest, desc, tempStr)
+			return fmt.Sprintf("%d miles remaining to %s. Current conditions are %s and %s.", miles, dest, desc, tempStr)
 		default:
-			return fmt.Sprintf("Dispatch check in. %d miles out from %s. Current conditions %s, %s. Over.", miles, dest, desc, tempStr)
+			return fmt.Sprintf("Dispatch check in. %d miles remaining to %s. Current weather %s, %s. Over.", miles, dest, desc, tempStr)
 		}
 	default:
 		return fmt.Sprintf("Breaker 1 9, radio check near %s. %s, %s. Over.", cleanCity, desc, tempStr)
@@ -181,19 +186,55 @@ func encodeMonoPCM16WAV(samples []float64, sampleRate int) []byte {
 	return out
 }
 
-// ApplyCBRadioDSP transforms a clean Windows SAPI PCM16 WAV voice buffer into an authentic
-// walkie-talkie / CB radio transmission:
-//   - 320 Hz – 2650 Hz voice bandpass filter + soft radio speaker overdrive/compression
+func resampleLinear(samples []float64, pitchRatio float64) []float64 {
+	if pitchRatio <= 0 || math.Abs(pitchRatio-1.0) < 0.005 || len(samples) < 2 {
+		return samples
+	}
+	outLen := int(math.Round(float64(len(samples)) / pitchRatio))
+	if outLen < 2 {
+		return samples
+	}
+	out := make([]float64, outLen)
+	maxIdx := len(samples) - 1
+	for i := 0; i < outLen; i++ {
+		pos := float64(i) * pitchRatio
+		idx := int(pos)
+		if idx >= maxIdx {
+			out[i] = samples[maxIdx]
+			continue
+		}
+		frac := pos - float64(idx)
+		out[i] = samples[idx]*(1.0-frac) + samples[idx+1]*frac
+	}
+	return out
+}
+
+// ApplyCBRadioDSP transforms a clean PCM16 WAV voice buffer into an authentic
+// walkie-talkie / CB radio transmission (with optional pitch tone shift):
+//   - Optional tone pitch shift ("deep" = 0.91x, "normal" = 1.0x, "bright" = 1.09x)
+//   - 340 Hz – 2550 Hz voice bandpass filter + warm CB speaker overdrive/compression
 //   - 145 ms PTT mic-key click + squelch static burst at the start
 //   - Gentle crackly CB noise floor mixed underneath the voice
 //   - Classic dual-tone CB roger beep (1040 Hz -> 1340 Hz) + 95 ms squelch release tail
-func ApplyCBRadioDSP(rawWAV []byte, radioFX bool) ([]byte, error) {
-	if !radioFX {
-		return rawWAV, nil
-	}
+func ApplyCBRadioDSP(rawWAV []byte, radioFX bool, tone string) ([]byte, error) {
 	voice, sr, err := parsePCM16WAV(rawWAV)
 	if err != nil {
 		return rawWAV, err
+	}
+
+	// Apply noticeable tone shift if user picked Deep or Higher tone
+	switch tone {
+	case "deep":
+		voice = resampleLinear(voice, 0.91)
+	case "bright":
+		voice = resampleLinear(voice, 1.09)
+	}
+
+	if !radioFX {
+		if tone == "deep" || tone == "bright" {
+			return encodeMonoPCM16WAV(voice, sr), nil
+		}
+		return rawWAV, nil
 	}
 
 	// Deterministic fast PRNG (xorshift32) for consistent, allocation-free radio static
@@ -205,16 +246,15 @@ func ApplyCBRadioDSP(rawWAV []byte, radioFX bool) ([]byte, error) {
 		return (float64(rng)/float64(math.MaxUint32))*2.0 - 1.0
 	}
 
-	// 1. Apply authentic 320 Hz high-pass + 2650 Hz low-pass walkie-talkie voice bandpass + warm soft-clip
+	// 1. Apply authentic 340 Hz high-pass + 2550 Hz 2-pole low-pass walkie-talkie voice bandpass + warm soft-clip
 	dt := 1.0 / float64(sr)
-	rcHP := 1.0 / (2.0 * math.Pi * 320.0)
+	rcHP := 1.0 / (2.0 * math.Pi * 340.0)
 	alphaHP := rcHP / (rcHP + dt)
-	rcLP := 1.0 / (2.0 * math.Pi * 2650.0)
+	rcLP := 1.0 / (2.0 * math.Pi * 2550.0)
 	alphaLP := dt / (rcLP + dt)
 
 	filtered := make([]float64, len(voice))
-	var hpPrevOut, hpPrevIn, lpPrev float64
-	var lpPrev2 float64
+	var hpPrevOut, hpPrevIn, lpPrev, lpPrev2 float64
 	for i, x := range voice {
 		hp := alphaHP * (hpPrevOut + x - hpPrevIn)
 		hpPrevIn = x
@@ -226,11 +266,11 @@ func ApplyCBRadioDSP(rawWAV []byte, radioFX bool) ([]byte, error) {
 		lpPrev2 = lp2
 
 		// Warm CB speaker compression/overdrive + gentle crackly static bed
-		driven := math.Tanh(lp2*2.6) * 0.78
+		driven := math.Tanh(lp2*3.0) * 0.80
 		n := nextRand()
-		crackle := n * 0.018
+		crackle := n * 0.020
 		if math.Abs(n) > 0.985 {
-			crackle *= 3.5
+			crackle *= 3.8
 		}
 		filtered[i] = driven + crackle
 	}
