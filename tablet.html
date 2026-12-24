@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.svg">
-<title>ATS Live Weather — Tablet Radar &amp; HUD</title>
+<title>ATS Live Weather — GPS Radar &amp; HUD</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 <style>
   :root {
@@ -24,7 +24,6 @@
     --ok: #22c55e;
     --warn: #f59e0b;
     --ice: #67e8f9;
-    --danger: #ef4444;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -46,26 +45,26 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 8px 14px;
+    gap: 8px;
+    padding: 8px 12px;
     background: var(--panel);
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
   }
-  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
+  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
   .dot.ok { background: var(--ok); box-shadow: 0 0 10px rgba(34,197,94,0.8); }
   .dot.sim { background: var(--accent); box-shadow: 0 0 10px rgba(56,189,248,0.8); }
-  .brand-title { font-weight: 800; font-size: 0.98rem; letter-spacing: 0.03em; white-space: nowrap; }
-  .status-txt { font-size: 0.82rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .brand-title { font-weight: 800; font-size: 0.94rem; letter-spacing: 0.03em; white-space: nowrap; }
+  .status-txt { font-size: 0.8rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .chip {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 999px;
-    padding: 4px 10px;
-    font-size: 0.8rem;
-    font-weight: 600;
+    padding: 4px 9px;
+    font-size: 0.78rem;
+    font-weight: 700;
     color: var(--text);
     white-space: nowrap;
   }
@@ -73,33 +72,32 @@
   .chip-btn { cursor: pointer; }
   .chip-btn:active { transform: scale(0.96); }
 
+  /* Desktop / Tablet split-screen */
   .main {
     display: grid;
-    grid-template-columns: 1.35fr 1fr;
+    grid-template-columns: 1.4fr 1fr;
     flex: 1;
     min-height: 0;
   }
-  @media (max-width: 860px) {
-    .main {
-      grid-template-columns: 1fr;
-      grid-template-rows: 46% 54%;
-    }
-  }
 
-  /* Left: Live NOAA Radar Map */
+  /* Map & Transparent Radar */
   .map-wrap {
     position: relative;
-    background: #090f1a;
+    background: #0d1626;
     border-right: 1px solid var(--border);
     min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
-  @media (max-width: 860px) {
-    .map-wrap { border-right: none; border-bottom: 1px solid var(--border); }
-  }
-  #radarMap { width: 100%; height: 100%; background: #090f1a; }
+  #radarMap { flex: 1; width: 100%; min-height: 0; background: #0d1626; }
+  /* Crisp Night GPS look: keeps US highways, shields, and city labels sharp & readable */
+  .night-gps-tiles { filter: invert(92%) hue-rotate(185deg) brightness(92%) contrast(96%) saturate(115%); }
+  .radar-tiles { mix-blend-mode: normal; }
+
   .map-overlay-top {
     position: absolute; top: 10px; left: 10px; right: 10px; z-index: 600;
-    display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; gap: 8px;
+    display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; gap: 6px;
+    flex-wrap: wrap;
   }
   .map-pill {
     pointer-events: auto;
@@ -107,44 +105,61 @@
     backdrop-filter: blur(6px);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 6px 10px;
-    font-size: 0.8rem;
-    font-weight: 600;
+    padding: 5px 10px;
+    font-size: 0.78rem;
+    font-weight: 700;
     color: var(--text);
   }
   .map-controls {
     position: absolute; bottom: 12px; left: 10px; right: 10px; z-index: 600;
-    display: flex; justify-content: space-between; align-items: center; gap: 8px; pointer-events: none;
+    display: flex; justify-content: space-between; align-items: center; gap: 6px; pointer-events: none;
     flex-wrap: wrap;
   }
-  .map-btn-group { display: flex; gap: 6px; pointer-events: auto; }
+  .map-btn-group { display: flex; gap: 5px; pointer-events: auto; flex-wrap: wrap; }
   .map-btn {
     background: rgba(17, 28, 48, 0.92);
     border: 1px solid var(--border);
     color: var(--text);
-    border-radius: 10px;
-    padding: 7px 11px;
-    font-size: 0.78rem;
+    border-radius: 9px;
+    padding: 6px 9px;
+    font-size: 0.75rem;
     font-weight: 700;
     cursor: pointer;
   }
-  .map-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(56,189,248,0.16); }
+  .map-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(56,189,248,0.18); }
   .legend {
     pointer-events: auto;
     display: flex; align-items: center; gap: 6px;
     background: rgba(11, 18, 32, 0.88);
     border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 5px 10px;
-    font-size: 0.72rem;
+    border-radius: 9px;
+    padding: 4px 8px;
+    font-size: 0.7rem;
     color: var(--muted);
   }
   .legend-bar {
-    width: 84px; height: 8px; border-radius: 4px;
+    width: 72px; height: 7px; border-radius: 4px;
     background: linear-gradient(90deg, #38bdf8, #22c55e, #eab308, #f97316, #ef4444, #d946ef);
   }
 
-  /* Right: Weather HUD & Touch Controls */
+  /* Compact Weather Bar docked below map on Phone "Map + HUD" tab */
+  .mobile-mini-hud {
+    display: none;
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    padding: 10px 12px;
+    flex-shrink: 0;
+  }
+  .mini-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .mini-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .mini-temp { font-size: 1.55rem; font-weight: 800; line-height: 1; }
+  .mini-cond { font-size: 0.88rem; font-weight: 700; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-loc { font-size: 0.76rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-right { text-align: right; flex-shrink: 0; }
+  .mini-time { font-size: 1rem; font-weight: 800; }
+  .mini-job { font-size: 0.72rem; color: var(--muted); }
+
+  /* Right Panel: Weather Details & Touch Controls */
   .side {
     display: flex;
     flex-direction: column;
@@ -152,6 +167,7 @@
     padding: 12px;
     overflow-y: auto;
     background: var(--bg);
+    min-height: 0;
   }
   .weather-hero {
     background: var(--panel);
@@ -159,20 +175,15 @@
     border-radius: 14px;
     padding: 14px;
   }
-  .hero-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .temp-row { display: flex; align-items: center; gap: 12px; }
-  .w-icon { font-size: 2.5rem; line-height: 1; }
-  .w-temp { font-size: 2.3rem; font-weight: 800; line-height: 1; }
-  .w-cond { font-size: 1rem; font-weight: 700; color: var(--accent); margin-top: 4px; }
-  .w-loc { font-size: 0.84rem; color: var(--muted); margin-top: 2px; }
-  .w-clock { text-align: right; }
-  .clock-big { font-size: 1.35rem; font-weight: 800; }
-  .clock-sub { font-size: 0.76rem; color: var(--muted); }
+  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .temp-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .w-icon { font-size: 2.3rem; line-height: 1; flex-shrink: 0; }
+  .w-temp { font-size: 2.15rem; font-weight: 800; line-height: 1; }
+  .w-cond { font-size: 0.96rem; font-weight: 700; color: var(--accent); margin-top: 4px; }
+  .w-loc { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+  .w-clock { text-align: right; flex-shrink: 0; }
+  .clock-big { font-size: 1.25rem; font-weight: 800; }
+  .clock-sub { font-size: 0.74rem; color: var(--muted); }
 
   .metrics {
     display: grid;
@@ -184,10 +195,10 @@
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 8px 10px;
+    padding: 8px 9px;
   }
-  .metric-lbl { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-  .metric-val { font-size: 0.92rem; font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .metric-lbl { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .metric-val { font-size: 0.88rem; font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .banner {
     display: none;
@@ -212,7 +223,7 @@
     padding: 12px;
   }
   .sec-title {
-    font-size: 0.72rem;
+    font-size: 0.7rem;
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--muted);
@@ -220,18 +231,18 @@
     margin-bottom: 8px;
   }
   .btn-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .btn-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
-  .btn-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 7px; }
+  .btn-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .btn-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 7px; }
   button.tbtn {
     border: 1px solid var(--border);
     background: var(--card);
     color: var(--text);
     border-radius: 11px;
-    padding: 11px 8px;
-    font-size: 0.84rem;
+    padding: 11px 7px;
+    font-size: 0.82rem;
     font-weight: 700;
     cursor: pointer;
-    transition: transform 0.08s ease, background 0.15s ease;
+    transition: transform 0.08s ease;
     text-align: center;
   }
   button.tbtn:active { transform: scale(0.96); }
@@ -240,28 +251,72 @@
   button.tbtn.active-prof { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; color: var(--accent); }
   button.tbtn.warn-on { background: rgba(245,158,11,0.18); border-color: var(--warn); color: #fde68a; }
 
-  .truck-marker-arrow {
-    width: 30px; height: 30px;
-    display: flex; align-items: center; justify-content: center;
-    filter: drop-shadow(0 0 6px rgba(56,189,248,0.9));
+  /* Mobile Bottom Tab Bar (hidden on Tablets/PC) */
+  .mobile-tabs {
+    display: none;
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    grid-template-columns: repeat(3, 1fr);
+    flex-shrink: 0;
   }
-  .leaflet-control-attribution { font-size: 9px !important; background: rgba(11,18,32,0.6) !important; color: #64748b !important; }
-  .leaflet-control-attribution a { color: #94a3b8 !important; }
+  .mob-tab {
+    background: none;
+    border: none;
+    color: var(--muted);
+    padding: 10px 6px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+  .mob-tab.active {
+    color: var(--accent);
+    box-shadow: 0 -2px 0 var(--accent) inset;
+    background: rgba(56,189,248,0.08);
+  }
+
+  /* Smartphone Responsive Layout (<= 760px): Native App Tabs! */
+  @media (max-width: 760px) {
+    .status-txt, #wakeChip, #fullChip { display: none; }
+    .main { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+    .map-wrap { flex: 1; border-right: none; }
+    .side { flex: 1; }
+    .mobile-mini-hud { display: block; }
+    .mobile-tabs { display: grid; }
+    .legend { display: none; }
+
+    body[data-tab="map"] .side { display: none; }
+    body[data-tab="controls"] .map-wrap { display: none; }
+    body[data-tab="controls"] .weather-hero { display: none; }
+    body[data-tab="details"] .map-wrap { display: none; }
+    body[data-tab="details"] .ctrl-card { display: none; }
+  }
+
+  .truck-marker-arrow {
+    width: 34px; height: 34px;
+    display: flex; align-items: center; justify-content: center;
+    filter: drop-shadow(0 0 7px rgba(56,189,248,0.95));
+  }
+  .leaflet-control-attribution { font-size: 9px !important; background: rgba(11,18,32,0.65) !important; color: #94a3b8 !important; }
+  .leaflet-control-attribution a { color: #cbd5e1 !important; }
 </style>
 </head>
-<body>
+<body data-tab="map">
 <div class="shell">
   <div class="topbar">
     <div class="brand">
       <div id="connDot" class="dot"></div>
-      <div class="brand-title">🚛 ATS LIVE WEATHER</div>
+      <div class="brand-title">🚛 ATS WEATHER</div>
       <div id="connStatus" class="status-txt">Connecting...</div>
     </div>
     <div class="top-right">
       <div id="speedChip" class="chip">0 mph • N</div>
-      <div id="iceChip" class="chip ice" style="display:none;">❄️ ICY ROADS</div>
+      <div id="iceChip" class="chip ice" style="display:none;">❄️ ICY</div>
       <div id="wakeChip" class="chip chip-btn" onclick="requestWakeLock()" title="Keep screen awake">☀️ Awake</div>
-      <div class="chip chip-btn" onclick="toggleFullscreen()">⛶ Full</div>
+      <div id="fullChip" class="chip chip-btn" onclick="toggleFullscreen()">⛶ Full</div>
     </div>
   </div>
 
@@ -269,19 +324,39 @@
     <div class="map-wrap">
       <div id="radarMap"></div>
       <div class="map-overlay-top">
-        <div id="radarLabel" class="map-pill">📡 NOAA NEXRAD Radar • Live</div>
-        <div id="gpsPill" class="map-pill">GPS: --</div>
+        <div id="radarLabel" class="map-pill">📡 NOAA Radar • Live</div>
+        <div id="gpsPill" class="map-pill">Waiting for ATS GPS...</div>
       </div>
       <div class="map-controls">
         <div class="map-btn-group">
-          <button id="followBtn" class="map-btn active" onclick="toggleFollow()">📍 Follow Truck</button>
-          <button id="radarBtn" class="map-btn active" onclick="toggleRadar()">🌧️ Radar: ON</button>
-          <button id="animBtn" class="map-btn active" onclick="toggleAnim()">⏯ Loop</button>
+          <button id="followBtn" class="map-btn active" onclick="toggleFollow()">📍 Follow</button>
+          <button id="styleBtn" class="map-btn" onclick="cycleMapStyle()">🌙 Night GPS</button>
+          <button id="radarBtn" class="map-btn active" onclick="toggleRadar()">🌧️ Radar</button>
+          <button id="opacBtn" class="map-btn" onclick="cycleRadarOpacity()">45%</button>
+          <button id="animBtn" class="map-btn active" onclick="toggleAnim()">⏸</button>
         </div>
         <div class="legend">
           <span>Light</span>
           <div class="legend-bar"></div>
           <span>Heavy</span>
+        </div>
+      </div>
+
+      <!-- Compact Live Weather HUD Bar shown under the GPS map on Smartphones -->
+      <div class="mobile-mini-hud">
+        <div class="mini-row">
+          <div class="mini-left">
+            <div id="mIcon" style="font-size:1.7rem;">🌤️</div>
+            <div id="mTemp" class="mini-temp">--°F</div>
+            <div style="min-width:0;">
+              <div id="mCond" class="mini-cond">Waiting for ATS...</div>
+              <div id="mLoc" class="mini-loc">Launch ATS to track truck GPS</div>
+            </div>
+          </div>
+          <div class="mini-right">
+            <div id="mTime" class="mini-time">--:--</div>
+            <div id="mMiniJob" class="mini-job">--</div>
+          </div>
         </div>
       </div>
     </div>
@@ -291,7 +366,7 @@
         <div class="hero-top">
           <div class="temp-row">
             <div id="wIcon" class="w-icon">🌤️</div>
-            <div>
+            <div style="min-width:0;">
               <div id="wTemp" class="w-temp">--°F</div>
               <div id="wCond" class="w-cond">Waiting for ATS...</div>
               <div id="wLoc" class="w-loc">Start ATS to track live NOAA stations</div>
@@ -308,7 +383,7 @@
             <div id="mWind" class="metric-val">--</div>
           </div>
           <div class="metric">
-            <div class="metric-lbl">Status</div>
+            <div class="metric-lbl">Job Status</div>
             <div id="mJob" class="metric-val">--</div>
           </div>
           <div class="metric">
@@ -353,12 +428,26 @@
       </div>
     </div>
   </div>
+
+  <!-- Smartphone Bottom Tab Navigation -->
+  <div class="mobile-tabs">
+    <button id="tab_map" class="mob-tab active" onclick="setMobileTab('map')">
+      <span>🗺️</span><span>Map + HUD</span>
+    </button>
+    <button id="tab_controls" class="mob-tab" onclick="setMobileTab('controls')">
+      <span>🎛️</span><span>Controls</span>
+    </button>
+    <button id="tab_details" class="mob-tab" onclick="setMobileTab('details')">
+      <span>📊</span><span>Weather</span>
+    </button>
+  </div>
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script>
 let state = null;
 let map = null;
+let baseLayer = null;
 let truckMarker = null;
 let followTruck = true;
 let radarOn = true;
@@ -368,6 +457,41 @@ let radarIdx = 3;
 let wakeLock = null;
 let hasCenteredOnce = false;
 
+// Map styles (100% free, zero API keys required!):
+//   - Night GPS: OpenStreetMap roads/highways with crisp dark navigator filter
+//   - Day GPS: Standard OpenStreetMap US interstates, shields & cities
+//   - Satellite: Esri World Imagery + road/city label overlay
+const MAP_STYLES = [
+  {
+    id: 'night',
+    label: '🌙 Night GPS',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    className: 'night-gps-tiles',
+    attr: '&copy; OpenStreetMap contributors | NOAA NEXRAD'
+  },
+  {
+    id: 'day',
+    label: '🗺️ Day GPS',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    className: '',
+    attr: '&copy; OpenStreetMap contributors | NOAA NEXRAD'
+  },
+  {
+    id: 'sat',
+    label: '🛰️ Satellite',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    overlayUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+    className: '',
+    attr: '&copy; Esri | NOAA NEXRAD'
+  }
+];
+let styleIdx = 0;
+let roadOverlayLayer = null;
+
+// Transparent radar opacity presets so GPS roads & truck always show clearly underneath!
+const RADAR_OPACITIES = [0.35, 0.45, 0.65];
+let opacIdx = 1; // default 45%
+
 const RADAR_FRAMES = [
   { id: 'nexrad-n0q-900913-m45m', label: '-45m' },
   { id: 'nexrad-n0q-900913-m30m', label: '-30m' },
@@ -375,35 +499,69 @@ const RADAR_FRAMES = [
   { id: 'nexrad-n0q-900913',      label: 'Live' }
 ];
 
+function setMobileTab(tab) {
+  document.body.setAttribute('data-tab', tab);
+  for (const t of ['map', 'controls', 'details']) {
+    const el = document.getElementById('tab_' + t);
+    if (el) el.classList.toggle('active', t === tab);
+  }
+  if (tab === 'map' && map) {
+    setTimeout(() => map.invalidateSize(), 60);
+  }
+}
+
+function applyBaseMapStyle() {
+  if (!map) return;
+  if (baseLayer) map.removeLayer(baseLayer);
+  if (roadOverlayLayer) {
+    map.removeLayer(roadOverlayLayer);
+    roadOverlayLayer = null;
+  }
+  const st = MAP_STYLES[styleIdx];
+  const opts = { maxZoom: 18, attribution: st.attr, className: st.className };
+  baseLayer = L.tileLayer(st.url, opts).addTo(map);
+  baseLayer.bringToBack();
+  if (st.overlayUrl) {
+    roadOverlayLayer = L.tileLayer(st.overlayUrl, { maxZoom: 18, zIndex: 5 }).addTo(map);
+  }
+  document.getElementById('styleBtn').textContent = st.label;
+}
+
+function cycleMapStyle() {
+  styleIdx = (styleIdx + 1) % MAP_STYLES.length;
+  applyBaseMapStyle();
+}
+
+function cycleRadarOpacity() {
+  opacIdx = (opacIdx + 1) % RADAR_OPACITIES.length;
+  document.getElementById('opacBtn').textContent = Math.round(RADAR_OPACITIES[opacIdx] * 100) + '%';
+  applyRadarFrame();
+}
+
 function initMap() {
   if (typeof L === 'undefined') {
     document.getElementById('radarMap').innerHTML =
-      '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#94a3b8;padding:20px;text-align:center;">Radar map requires internet access on the tablet.<br>Live telemetry &amp; controls continue working normally!</div>';
+      '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#94a3b8;padding:20px;text-align:center;">GPS &amp; Radar map requires internet access on this device.<br>Live telemetry &amp; controls continue working normally!</div>';
     return;
   }
   map = L.map('radarMap', {
     center: [39.8, -98.5],
-    zoom: 6,
+    zoom: 5,
     zoomControl: true,
     attributionControl: true
   });
 
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    subdomains: 'abcd',
-    maxZoom: 16,
-    attribution: '&copy; OSM &copy; CARTO | NOAA NEXRAD (IEM)'
-  }).addTo(map);
+  applyBaseMapStyle();
 
-  // Build 4-frame animated NOAA NEXRAD radar overlay
+  // Transparent animated 4-frame NOAA NEXRAD radar layered cleanly ON TOP of GPS map
   for (let i = 0; i < RADAR_FRAMES.length; i++) {
     const layer = L.tileLayer(
       `https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${RADAR_FRAMES[i].id}/{z}/{x}/{y}.png`,
-      { opacity: i === 3 ? 0.62 : 0, maxZoom: 14, zIndex: 10 + i }
+      { opacity: i === 3 ? RADAR_OPACITIES[opacIdx] : 0, maxZoom: 14, zIndex: 20 + i, className: 'radar-tiles' }
     ).addTo(map);
     radarLayers.push(layer);
   }
 
-  // Stop auto-follow if user drags the radar map manually
   map.on('dragstart', () => {
     if (followTruck) {
       followTruck = false;
@@ -419,9 +577,9 @@ function initMap() {
       radarIdx = radarLayers.length - 1;
     }
     applyRadarFrame();
-  }, 1100);
+  }, 1150);
 
-  // Refresh radar tiles every 4 minutes so live storm cells stay current
+  // Refresh live radar imagery every 4 minutes
   setInterval(() => {
     const bust = Date.now();
     for (let i = 0; i < radarLayers.length; i++) {
@@ -433,24 +591,24 @@ function initMap() {
 }
 
 function applyRadarFrame() {
+  const op = RADAR_OPACITIES[opacIdx];
   for (let i = 0; i < radarLayers.length; i++) {
-    radarLayers[i].setOpacity(radarOn && i === radarIdx ? 0.62 : 0);
+    radarLayers[i].setOpacity(radarOn && i === radarIdx ? op : 0);
   }
   const lbl = document.getElementById('radarLabel');
-  if (!radarOn) {
-    lbl.textContent = '📡 NOAA NEXRAD Radar • Off';
-  } else {
-    lbl.textContent = `📡 NOAA NEXRAD Radar • ${RADAR_FRAMES[radarIdx].label}`;
-  }
+  lbl.textContent = radarOn
+    ? `📡 NOAA Radar • ${RADAR_FRAMES[radarIdx].label}`
+    : '📡 NOAA Radar • Off';
 }
 
 function makeTruckIcon(headingDeg) {
   return L.divIcon({
     className: 'truck-marker-arrow',
-    iconSize: [30, 30],
-    iconAnchor: [15, 15],
-    html: `<svg width="30" height="30" viewBox="0 0 32 32" style="transform:rotate(${Math.round(headingDeg)}deg);transition:transform 0.4s linear;">
-      <polygon points="16,2 27,28 16,22 5,28" fill="#38bdf8" stroke="#082f49" stroke-width="2.5" stroke-linejoin="round"/>
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
+    html: `<svg width="34" height="34" viewBox="0 0 36 36" style="transform:rotate(${Math.round(headingDeg)}deg);transition:transform 0.4s linear;">
+      <circle cx="18" cy="18" r="15" fill="rgba(11,18,32,0.72)" stroke="#38bdf8" stroke-width="2"/>
+      <polygon points="18,4 28,27 18,22 8,27" fill="#38bdf8" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/>
     </svg>`
   });
 }
@@ -463,19 +621,19 @@ function compassLabel(deg) {
 function updateMapButtons() {
   const f = document.getElementById('followBtn');
   f.classList.toggle('active', followTruck);
-  f.textContent = followTruck ? '📍 Follow Truck' : '📍 Re-Center';
+  f.textContent = followTruck ? '📍 Follow' : '📍 Center';
   const r = document.getElementById('radarBtn');
   r.classList.toggle('active', radarOn);
-  r.textContent = radarOn ? '🌧️ Radar: ON' : '🌧️ Radar: OFF';
+  r.textContent = radarOn ? '🌧️ Radar' : '🌧️ Off';
   const a = document.getElementById('animBtn');
   a.classList.toggle('active', radarAnimating && radarOn);
-  a.textContent = radarAnimating ? '⏸ Pause' : '▶ Loop';
+  a.textContent = radarAnimating ? '⏸' : '▶';
 }
 
 function toggleFollow() {
   followTruck = !followTruck;
-  if (followTruck && map && state && state.lat) {
-    map.setView([state.lat, state.lon], Math.max(map.getZoom(), 8), { animate: true });
+  if (followTruck && map && state && state.lat && state.lon) {
+    map.setView([state.lat, state.lon], Math.max(map.getZoom(), 9), { animate: true });
   }
   updateMapButtons();
 }
@@ -530,7 +688,7 @@ async function testProfile(cat) {
 async function requestWakeLock() {
   const chip = document.getElementById('wakeChip');
   if (!('wakeLock' in navigator)) {
-    chip.textContent = '☀️ Screen On';
+    chip.textContent = '☀️ On';
     return;
   }
   try {
@@ -538,11 +696,11 @@ async function requestWakeLock() {
     chip.textContent = '☀️ Awake: ON';
     chip.style.borderColor = '#22c55e';
     wakeLock.addEventListener('release', () => {
-      chip.textContent = '☀️ Tap Awake';
+      chip.textContent = '☀️ Awake';
       chip.style.borderColor = '';
     });
   } catch (e) {
-    chip.textContent = '☀️ Tap Awake';
+    chip.textContent = '☀️ Awake';
   }
 }
 
@@ -606,40 +764,55 @@ async function refresh() {
     if (st.weather) {
       const w = st.weather;
       activeCat = w.category;
-      document.getElementById('wIcon').textContent = w.icon || '🌤️';
-      document.getElementById('wTemp').textContent = `${Math.round(w.temperatureF)}°F`;
-      document.getElementById('wCond').textContent = `${w.description} [${w.profileLabel}${icy ? ' • ICY' : ''}]`;
-      document.getElementById('wLoc').textContent = w.locationName
+      const tempTxt = `${Math.round(w.temperatureF)}°F`;
+      const condTxt = `${w.description} [${w.profileLabel}${icy ? ' • ICY' : ''}]`;
+      const locTxt = w.locationName
         ? `${w.locationName} • ${w.source || 'Live'}`
         : `${st.lat.toFixed(2)}, ${st.lon.toFixed(2)} • ${w.source || 'Live'}`;
       const shortT = (w.localTimeStr || '').split(' (')[0] || '--:--';
+
+      document.getElementById('wIcon').textContent = w.icon || '🌤️';
+      document.getElementById('wTemp').textContent = tempTxt;
+      document.getElementById('wCond').textContent = condTxt;
+      document.getElementById('wLoc').textContent = locTxt;
       document.getElementById('wTime').textContent = shortT;
       document.getElementById('wTz').textContent = w.timezoneName || 'Local Time';
       document.getElementById('mWind').textContent = `${Math.round(w.windSpeedMph)} mph • ${Math.round(w.cloudCoverPct)}%`;
+
+      // Mirror into compact mobile mini-HUD
+      document.getElementById('mIcon').textContent = w.icon || '🌤️';
+      document.getElementById('mTemp').textContent = tempTxt;
+      document.getElementById('mCond').textContent = condTxt;
+      document.getElementById('mLoc').textContent = w.locationName || `${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}`;
+      document.getElementById('mTime').textContent = shortT;
     }
 
     if (st.telemetry.connected) {
-      document.getElementById('mJob').textContent = st.telemetry.onJob ? '📦 On Delivery' : '🅿️ Between Jobs';
+      const jobTxt = st.telemetry.onJob ? '📦 On Delivery' : '🅿️ Between Jobs';
+      document.getElementById('mJob').textContent = jobTxt;
+      document.getElementById('mMiniJob').textContent = jobTxt;
       document.getElementById('mAtsClock').textContent = fmtAtsClock(st.telemetry.gameTimeMinutes);
-      document.getElementById('gpsPill').textContent = `${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}`;
+      document.getElementById('gpsPill').textContent =
+        (st.weather && st.weather.locationName) ? `📍 ${st.weather.locationName}` : `📍 ${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}`;
 
-      if (map && st.lat && st.lon) {
+      if (map && (st.lat !== 0 || st.lon !== 0)) {
         if (!truckMarker) {
-          truckMarker = L.marker([st.lat, st.lon], { icon: makeTruckIcon(hdg) }).addTo(map);
+          truckMarker = L.marker([st.lat, st.lon], { icon: makeTruckIcon(hdg), zIndexOffset: 500 }).addTo(map);
         } else {
           truckMarker.setLatLng([st.lat, st.lon]);
           truckMarker.setIcon(makeTruckIcon(hdg));
         }
         if (!hasCenteredOnce) {
-          map.setView([st.lat, st.lon], 8, { animate: false });
+          map.setView([st.lat, st.lon], 9, { animate: false });
           hasCenteredOnce = true;
         } else if (followTruck) {
           map.panTo([st.lat, st.lon], { animate: true, duration: 0.6 });
         }
       }
+    } else {
+      document.getElementById('gpsPill').textContent = 'Start ATS (or Demo Mode) for truck GPS';
     }
 
-    // Update toggle button states
     const setT = (id, on, onTxt, offTxt, warnStyle) => {
       const b = document.getElementById(id);
       b.textContent = on ? onTxt : offTxt;
@@ -656,7 +829,7 @@ async function refresh() {
     }
   } catch (e) {
     document.getElementById('connDot').className = 'dot';
-    document.getElementById('connStatus').textContent = 'Reconnecting to PC...';
+    document.getElementById('connStatus').textContent = 'Reconnecting...';
   }
 }
 

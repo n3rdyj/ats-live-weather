@@ -1037,6 +1037,21 @@ func main() {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 
+	mux.HandleFunc("/api/setup/allow-tablet-firewall", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := AllowTabletFirewallRule(tabletLANPort); err != nil {
+			app.mu.Lock()
+			app.addLog("Windows Firewall rule skipped/failed: " + err.Error())
+			app.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		app.mu.Lock()
+		app.addLog(fmt.Sprintf("Added Windows Firewall inbound rule for Tablet Companion (TCP port %d)!", tabletLANPort))
+		app.mu.Unlock()
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
 	mux.HandleFunc("/api/check-update", func(w http.ResponseWriter, r *http.Request) {
 		info := FetchLatestGitHubRelease()
 		app.mu.Lock()

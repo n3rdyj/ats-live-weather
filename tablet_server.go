@@ -110,12 +110,42 @@ func (m *LANServerManager) Info(enabled bool, localBaseURL string) TabletInfo {
 	}
 }
 
-// DetectLANIPv4s returns real private Wi-Fi/Ethernet IPv4 addresses sorted with typical
-// home LAN subnets (192.168.x.x, 10.x.x.x) first, skipping loopback and virtual adapters.
+// detectOutboundIPv4 asks the OS routing table which local IPv4 interface routes out
+// to the home router/internet (UDP dial sends zero network packets).
+func detectOutboundIPv4() string {
+	conn, err := net.DialTimeout("udp4", "1.1.1.1:80", 300*time.Millisecond)
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok && addr.IP != nil {
+		if ip4 := addr.IP.To4(); ip4 != nil && !ip4.IsLoopback() && !ip4.IsLinkLocalUnicast() {
+			return ip4.String()
+		}
+	}
+	return ""
+}
+
+// DetectLANIPv4s returns real private Wi-Fi/Ethernet IPv4 addresses sorted with the
+// active default-route interface first, skipping loopback and virtual adapters.
 func DetectLANIPv4s() []string {
+	var ordered []string
+	seen := map[string]bool{}
+	addUnique := func(ip string) {
+		if ip != "" && !seen[ip] {
+			seen[ip] = true
+			ordered = append(ordered, ip)
+		}
+	}
+
+	// 1. Primary active router-facing IPv4 first!
+	if primary := detectOutboundIPv4(); primary != "" {
+		addUnique(primary)
+	}
+
 	ifaces, err := net.Interfaces()
 	if err != nil {
-		return nil
+		return ordered
 	}
 	var preferred, secondary []string
 	for _, iface := range ifaces {
@@ -126,7 +156,10 @@ func DetectLANIPv4s() []string {
 		if strings.Contains(lower, "vethernet") || strings.Contains(lower, "wsl") ||
 			strings.Contains(lower, "docker") || strings.Contains(lower, "virtualbox") ||
 			strings.Contains(lower, "vmware") || strings.Contains(lower, "tailscale") ||
-			strings.Contains(lower, "zerotier") || strings.Contains(lower, "loopback") {
+			strings.Contains(lower, "zerotier") || strings.Contains(lower, "loopback") ||
+			strings.Contains(lower, "bluetooth") || strings.Contains(lower, "nordlynx") ||
+			strings.Contains(lower, "wireguard") || strings.Contains(lower, "tun") ||
+			strings.Contains(lower, "tap") {
 			continue
 		}
 		addrs, err := iface.Addrs()
@@ -150,5 +183,11 @@ func DetectLANIPv4s() []string {
 			}
 		}
 	}
-	return append(preferred, secondary...)
+	for _, ip := range preferred {
+		addUnique(ip)
+	}
+	for _, ip := range secondary {
+		addUnique(ip)
+	}
+	return ordered
 }

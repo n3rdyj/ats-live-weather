@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.1</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -384,11 +384,15 @@
           <div style="margin-top:6px; font-family:ui-monospace,monospace; font-size:0.9rem; color:#f8fafc; word-break:break-all;">
             <a id="tabletUrlLink" href="#" target="_blank">--</a>
           </div>
+          <div id="tabletAltUrls" class="control-sub" style="margin-top:4px; display:none;"></div>
+          <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button id="fwBtn" class="primary" onclick="allowFirewall()">🛡️ Allow in Windows Firewall (Port 8766)</button>
+          </div>
           <div class="control-sub" style="margin-top:8px;">
-            <strong>Full-Screen App Tip:</strong> Open on your tablet/phone, then tap <strong>Share → Add to Home Screen</strong> (iOS) or <strong>Menu → Add to Home Screen</strong> (Android) for a borderless full-screen app icon with Wake-Lock!
+            <strong>If your phone times out:</strong> Click <strong>Allow in Windows Firewall</strong> above (accept the Windows Yes prompt), and confirm your phone is on your <strong>home Wi-Fi</strong> (not 5G/cellular or Guest Wi-Fi). Chrome's "not secure" notice is normal for local Wi-Fi—tap <em>Continue to site</em>.
           </div>
           <div class="control-sub" style="margin-top:6px;">
-            <em>Both devices must be on the same Wi-Fi. If Windows Firewall asks, click Allow on Private Networks.</em>
+            <strong>Full-Screen App Tip:</strong> Once loaded, tap <strong>Share → Add to Home Screen</strong> (iOS) or <strong>Menu → Add to Home Screen</strong> (Android) for a borderless app icon with Wake-Lock!
           </div>
         </div>
       </div>
@@ -543,6 +547,24 @@ async function redetectHandling() {
   refresh();
 }
 
+async function allowFirewall() {
+  const btn = document.getElementById('fwBtn');
+  btn.textContent = 'Opening Windows UAC...';
+  try {
+    const resp = await postJSON('/api/setup/allow-tablet-firewall', {});
+    if (resp.ok) {
+      btn.textContent = '✅ Port 8766 Allowed! Reload Phone Now';
+      btn.className = 'toggle-on';
+    } else {
+      btn.textContent = '🛡️ Allow in Windows Firewall (Port 8766)';
+      alert(resp.error || 'Could not add firewall rule.');
+    }
+  } catch (e) {
+    btn.textContent = '🛡️ Allow in Windows Firewall (Port 8766)';
+  }
+  refresh();
+}
+
 async function runSetup(url) {
   const resp = await postJSON(url, {});
   if (resp.error) alert(resp.error);
@@ -687,6 +709,14 @@ async function refresh() {
         link.textContent = u;
         link.href = u;
         document.getElementById('tabletQR').src = '/api/tablet-qr.svg?t=' + Date.now();
+      }
+      const altEl = document.getElementById('tabletAltUrls');
+      const alts = (st.tablet.allUrls || []).filter(x => x !== u);
+      if (alts.length > 0) {
+        altEl.style.display = 'block';
+        altEl.textContent = 'Alternate PC IPs: ' + alts.join('  |  ');
+      } else {
+        altEl.style.display = 'none';
       }
     } else {
       tBox.style.display = 'none';
