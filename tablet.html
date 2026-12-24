@@ -75,6 +75,7 @@
     white-space: nowrap;
   }
   .chip.ice { border-color: var(--ice); background: rgba(103,232,249,0.16); color: var(--ice); }
+  .chip.cb-on { border-color: var(--ok); background: rgba(34,197,94,0.18); color: #bbf7d0; }
   .chip-btn { cursor: pointer; }
   .chip-btn:active { transform: scale(0.95); }
 
@@ -295,6 +296,22 @@
   button.tbtn.active-prof { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; color: var(--accent); }
   button.tbtn.warn-on { background: rgba(245,158,11,0.18); border-color: var(--warn); color: #fde68a; }
 
+  .cb-row { display: flex; flex-direction: column; gap: 6px; margin-top: 9px; }
+  .cb-lbl { font-size: 0.72rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+  select.cb-select {
+    width: 100%;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 10px 11px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    outline: none;
+  }
+  select.cb-select:focus { border-color: var(--accent); }
+  .cb-hint { font-size: 0.74rem; color: var(--muted); margin-top: 6px; line-height: 1.35; }
+
   /* Floating Live Action Toast */
   .toast {
     position: fixed;
@@ -440,6 +457,7 @@
     <div class="top-right">
       <div id="speedChip" class="chip">0 mph • N</div>
       <div id="iceChip" class="chip ice" style="display:none;">❄️ ICY</div>
+      <div id="cbChip" class="chip chip-btn" onclick="toggleCBEnabled()" title="Toggle CB Radio Voice Weather Alerts">📻 CB: OFF</div>
       <div id="wakeChip" class="chip chip-btn" onclick="requestWakeLock()" title="Keep screen awake">☀️ Awake</div>
       <div id="fullChip" class="chip chip-btn" onclick="toggleFullscreen()">⛶ Full</div>
     </div>
@@ -529,6 +547,65 @@
             <button id="prof_rain" class="tbtn" onclick="testProfile('rain')">🌧️ Rain</button>
             <button id="prof_snow" class="tbtn" onclick="testProfile('snow')">❄️ Snow</button>
             <button id="prof_storm" class="tbtn" onclick="testProfile('storm')">⛈️ Storm</button>
+          </div>
+        </div>
+
+        <div class="ctrl-card">
+          <div class="sec-title">📻 CB Radio Voice Weather Co-Pilot</div>
+          <div class="btn-grid-2">
+            <button id="btnCbEnable" class="tbtn" onclick="toggleCBEnabled()">📻 CB Alerts: OFF</button>
+            <button id="btnCbFx" class="tbtn on" onclick="toggleCBFx()">📡 Walkie-Talkie FX: ON</button>
+          </div>
+          <div class="cb-row">
+            <div class="cb-lbl">🔊 Audio Output</div>
+            <div class="btn-grid-3" style="margin-bottom:0;">
+              <button id="out_device" class="tbtn" onclick="setCBOutput('device')">📱 This Device</button>
+              <button id="out_pc" class="tbtn" onclick="setCBOutput('pc')">🖥️ PC Speakers</button>
+              <button id="out_both" class="tbtn" onclick="setCBOutput('both')">🔊 Both</button>
+            </div>
+          </div>
+          <div class="cb-row">
+            <div class="cb-lbl">Radio Style &amp; Persona</div>
+            <div class="btn-grid-2">
+              <button id="persona_dispatcher" class="tbtn" onclick="setCBPersona('dispatcher')">🚛 CB Dispatcher</button>
+              <button id="persona_trucker" class="tbtn" onclick="setCBPersona('trucker')">🤠 Veteran Trucker</button>
+              <button id="persona_copilot" class="tbtn" onclick="setCBPersona('copilot')">🧭 Calm Co-Pilot</button>
+              <button id="persona_storm" class="tbtn" onclick="setCBPersona('storm')">⛈️ Storm Spotter</button>
+            </div>
+          </div>
+          <div id="cbDeviceVoiceRow" class="cb-row">
+            <label class="cb-lbl" for="cbVoiceSelect">📱 Phone / Tablet Voice &amp; Accent</label>
+            <select id="cbVoiceSelect" class="cb-select" onchange="onCBVoiceChange()">
+              <option value="">Auto (Best Device Voice)</option>
+            </select>
+          </div>
+          <div id="cbPcVoiceRow" class="cb-row" style="display:none;">
+            <label class="cb-lbl" for="cbPcVoiceSelect">🖥️ PC Windows Voice &amp; Accent</label>
+            <select id="cbPcVoiceSelect" class="cb-select" onchange="onCBPcVoiceChange()">
+              <option value="">Default Windows Voice</option>
+            </select>
+          </div>
+          <div class="cb-row">
+            <div class="cb-lbl">Voice Tone / Pitch</div>
+            <div class="btn-grid-3" style="margin-bottom:0;">
+              <button id="tone_deep" class="tbtn" onclick="setCBTone('deep')">🎙️ Deep</button>
+              <button id="tone_normal" class="tbtn" onclick="setCBTone('normal')">🎙️ Normal</button>
+              <button id="tone_bright" class="tbtn" onclick="setCBTone('bright')">🎙️ Higher</button>
+            </div>
+          </div>
+          <div class="cb-row">
+            <div class="cb-lbl">Automatic Radio Callouts</div>
+            <div class="btn-grid-3" style="margin-bottom:0;">
+              <button id="btnCbWeather" class="tbtn on" onclick="toggleCBAlert('weather')">🌦️ Weather</button>
+              <button id="btnCbIce" class="tbtn on" onclick="toggleCBAlert('ice')">❄️ Icy Road</button>
+              <button id="btnCbMiles" class="tbtn on" onclick="toggleCBAlert('milestones')">🏁 Miles Left</button>
+            </div>
+          </div>
+          <div style="margin-top:10px;">
+            <button class="tbtn primary" style="width:100%;" onclick="testCBVoice()">🔊 Test CB Radio Transmission</button>
+          </div>
+          <div class="cb-hint">
+            <strong>PC Speakers mode</strong> runs your Windows voice through a real 320–2650 Hz walkie-talkie bandpass DSP filter + PTT squelch static &amp; roger-beep straight to your headset/speakers!
           </div>
         </div>
       </div>
@@ -644,6 +721,565 @@ let wakeLock = null;
 let hasCenteredOnce = false;
 let lastSeenActionSeq = -1;
 let toastTimer = null;
+
+// =========================================================================
+// CB Radio / Walkie-Talkie Voice Weather Co-Pilot (Pure Web Audio + Speech)
+// =========================================================================
+const CB_PREFS_KEY = 'ats_lw_cb_prefs_v1';
+let cbPrefs = {
+  enabled: false,
+  output: 'device',      // device | pc | both
+  radioFx: true,
+  persona: 'dispatcher', // dispatcher | trucker | copilot | storm
+  voiceURI: '',
+  pcVoice: '',
+  tone: 'normal',        // deep | normal | bright
+  alertWeather: true,
+  alertIce: true,
+  alertMiles: true
+};
+let cbPcVoicesLoaded = false;
+let cbLastSyncPushAt = 0;
+try {
+  const saved = JSON.parse(localStorage.getItem(CB_PREFS_KEY) || 'null');
+  if (saved && typeof saved === 'object') {
+    cbPrefs = Object.assign(cbPrefs, saved);
+  }
+} catch (e) {}
+
+let cbAudioCtx = null;
+let cbStaticNodes = null;
+let cbVoices = [];
+let cbQueue = [];
+let cbSpeaking = false;
+let cbSeeded = false;
+let cbLastCategory = '';
+let cbLastIcy = false;
+let cbLastDestKey = '';
+let cbAnnouncedMilestones = {};
+
+function saveCBPrefs() {
+  try { localStorage.setItem(CB_PREFS_KEY, JSON.stringify(cbPrefs)); } catch (e) {}
+}
+
+function pushCBPrefsToServer() {
+  saveCBPrefs();
+  cbLastSyncPushAt = Date.now();
+  postJSON('/api/settings', {
+    cb: {
+      enabled: cbPrefs.enabled,
+      output: cbPrefs.output,
+      radioFx: cbPrefs.radioFx,
+      persona: cbPrefs.persona,
+      pcVoice: cbPrefs.pcVoice,
+      tone: cbPrefs.tone,
+      alertWeather: cbPrefs.alertWeather,
+      alertIce: cbPrefs.alertIce,
+      alertMiles: cbPrefs.alertMiles
+    }
+  }).catch(() => {});
+}
+
+async function loadPCVoices() {
+  if (cbPcVoicesLoaded) return;
+  try {
+    const res = await fetch('/api/cb/voices', { headers: authHeaders() });
+    if (!res.ok) return;
+    const data = await res.json();
+    const list = data.voices || [];
+    const sel = document.getElementById('cbPcVoiceSelect');
+    if (!sel) return;
+    sel.innerHTML = '<option value="">Default Windows Voice</option>';
+    for (const v of list) {
+      const opt = document.createElement('option');
+      opt.value = v.name;
+      const tag = [regionTagForLang(v.culture), v.gender].filter(Boolean).join(' • ');
+      opt.textContent = tag ? `[${tag}] ${v.name}` : v.name;
+      if (v.name === cbPrefs.pcVoice) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    cbPcVoicesLoaded = true;
+  } catch (e) {}
+}
+
+function ensureCBAudio() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!cbAudioCtx) cbAudioCtx = new Ctx();
+    if (cbAudioCtx.state === 'suspended') cbAudioCtx.resume().catch(() => {});
+    return cbAudioCtx;
+  } catch (e) {
+    return null;
+  }
+}
+
+function makeNoiseBuffer(ctx, durSec) {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * durSec));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    // Slightly crackly radio noise distribution
+    const r = Math.random() * 2 - 1;
+    ch[i] = (Math.random() < 0.015) ? r * 1.45 : r * 0.65;
+  }
+  return buf;
+}
+
+// Synthesize crisp walkie-talkie PTT mic-key click + bandpass squelch burst
+function playCBSquelchIn() {
+  if (!cbPrefs.radioFx) return 0;
+  const ctx = ensureCBAudio();
+  if (!ctx) return 0;
+  const now = ctx.currentTime;
+
+  // Bandpass static burst (300 - 2800 Hz CB radio band)
+  const src = ctx.createBufferSource();
+  src.buffer = makeNoiseBuffer(ctx, 0.16);
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 1450;
+  bp.Q.value = 1.3;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.22, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+  src.connect(bp);
+  bp.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(now);
+
+  // Subtle PTT key-click pip
+  const osc = ctx.createOscillator();
+  const og = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(1180, now);
+  og.gain.setValueAtTime(0.09, now);
+  og.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
+  osc.connect(og);
+  og.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.028);
+  return 145;
+}
+
+// Gentle bandpass CB static hiss bed while speech plays so it feels like a cab radio speaker
+function startCBStaticBed() {
+  stopCBStaticBed();
+  if (!cbPrefs.radioFx) return;
+  const ctx = ensureCBAudio();
+  if (!ctx) return;
+  const src = ctx.createBufferSource();
+  src.buffer = makeNoiseBuffer(ctx, 2.5);
+  src.loop = true;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 1550;
+  bp.Q.value = 1.6;
+  const gain = ctx.createGain();
+  gain.gain.value = 0.032;
+  src.connect(bp);
+  bp.connect(gain);
+  gain.connect(ctx.destination);
+  src.start();
+  cbStaticNodes = { src, gain };
+}
+
+function stopCBStaticBed() {
+  if (!cbStaticNodes) return;
+  try { cbStaticNodes.src.stop(); } catch (e) {}
+  try { cbStaticNodes.src.disconnect(); } catch (e) {}
+  cbStaticNodes = null;
+}
+
+// Classic CB dual-tone roger beep + PTT release squelch tail
+function playCBRogerBeep() {
+  if (!cbPrefs.radioFx) return;
+  const ctx = ensureCBAudio();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  const osc = ctx.createOscillator();
+  const og = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(1040, now);
+  osc.frequency.setValueAtTime(1340, now + 0.055);
+  og.gain.setValueAtTime(0.001, now);
+  og.gain.exponentialRampToValueAtTime(0.11, now + 0.01);
+  og.gain.setValueAtTime(0.11, now + 0.10);
+  og.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+  osc.connect(og);
+  og.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.135);
+
+  const src = ctx.createBufferSource();
+  src.buffer = makeNoiseBuffer(ctx, 0.11);
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 1500;
+  bp.Q.value = 1.4;
+  const ng = ctx.createGain();
+  ng.gain.setValueAtTime(0.001, now + 0.11);
+  ng.gain.exponentialRampToValueAtTime(0.18, now + 0.125);
+  ng.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+  src.connect(bp);
+  bp.connect(ng);
+  ng.connect(ctx.destination);
+  src.start(now + 0.11);
+}
+
+function regionTagForLang(lang) {
+  const l = (lang || '').toUpperCase();
+  if (l.includes('US')) return 'US';
+  if (l.includes('GB') || l.includes('UK')) return 'UK';
+  if (l.includes('AU')) return 'AU';
+  if (l.includes('CA')) return 'CA';
+  if (l.includes('IE')) return 'IE';
+  if (l.includes('IN')) return 'IN';
+  if (l.includes('NZ')) return 'NZ';
+  if (l.includes('ZA')) return 'ZA';
+  return l.slice(0, 2) || 'EN';
+}
+
+function populateCBVoices() {
+  if (!('speechSynthesis' in window)) return;
+  const all = window.speechSynthesis.getVoices() || [];
+  const english = all.filter(v => (v.lang || '').toLowerCase().startsWith('en'));
+  cbVoices = english.length > 0 ? english : all;
+
+  const sel = document.getElementById('cbVoiceSelect');
+  if (!sel) return;
+  const prev = cbPrefs.voiceURI;
+  sel.innerHTML = '<option value="">Auto (Best Device Voice)</option>';
+  for (const v of cbVoices) {
+    const opt = document.createElement('option');
+    opt.value = v.voiceURI;
+    opt.textContent = `[${regionTagForLang(v.lang)}] ${v.name}`;
+    if (v.voiceURI === prev) opt.selected = true;
+    sel.appendChild(opt);
+  }
+}
+
+function formatCBMessage(kind, info) {
+  const city = info.city || 'your route';
+  const temp = (typeof info.tempF === 'number') ? `${Math.round(info.tempF)} degrees` : '';
+  const desc = info.desc || 'changing weather';
+  const p = cbPrefs.persona;
+
+  if (kind === 'weather') {
+    const icyNote = info.icy ? ' Watch your stopping distance, icy road grip is active.' : '';
+    if (p === 'dispatcher') {
+      return `Breaker 1 9, dispatch weather update near ${city}. ${desc}, ${temp}.${icyNote} Over.`;
+    }
+    if (p === 'trucker') {
+      return `10 4 driver, heads up rolling past ${city}. Looks like ${desc} and ${temp}.${icyNote} Keep the shiny side up.`;
+    }
+    if (p === 'storm') {
+      return `Weather radio advisory near ${city}. Conditions now ${desc} at ${temp}.${icyNote}`;
+    }
+    return `Weather update near ${city}. ${desc}, ${temp}.${icyNote}`;
+  }
+  if (kind === 'ice') {
+    if (p === 'dispatcher') return `Breaker 1 9, icy road alert near ${city}, ${temp}. Slippery snow and ice handling is active. Over.`;
+    if (p === 'trucker') return `Watch your brakes driver, roads are slicking up near ${city} at ${temp}. Easy on the Jake brake.`;
+    if (p === 'storm') return `Freezing road advisory near ${city}, ${temp}. Reduced traction and longer braking distances active.`;
+    return `Caution: icy road conditions near ${city}, ${temp}. Longer stopping distance active.`;
+  }
+  if (kind === 'milestone') {
+    const dest = info.dest || 'your destination';
+    const mi = info.miles;
+    if (p === 'dispatcher') return `Dispatch check-in. ${mi} miles out from ${dest}. Current conditions ${desc}, ${temp}. Over.`;
+    if (p === 'trucker') return `Almost there driver, ${mi} miles left to ${dest}. Running through ${desc} at ${temp}.`;
+    return `${mi} miles remaining to ${dest}. Current weather is ${desc}, ${temp}.`;
+  }
+  return info.text || '';
+}
+
+function queueCBSpeech(text, forceTest) {
+  if (!text || !('speechSynthesis' in window)) return;
+  if (!cbPrefs.enabled && !forceTest) return;
+  if (cbQueue.length >= 2) cbQueue.shift(); // Keep only latest urgent callouts
+  cbQueue.push(text);
+  drainCBQueue();
+}
+
+function drainCBQueue() {
+  if (cbSpeaking || cbQueue.length === 0 || !('speechSynthesis' in window)) return;
+  const text = cbQueue.shift();
+  cbSpeaking = true;
+
+  const delayMs = playCBSquelchIn();
+  setTimeout(() => {
+    try {
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(text);
+      if (cbPrefs.voiceURI && cbVoices.length > 0) {
+        const match = cbVoices.find(v => v.voiceURI === cbPrefs.voiceURI);
+        if (match) utt.voice = match;
+      }
+
+      // Base persona cadence + user tone/pitch override
+      let rate = 1.0;
+      let pitch = 1.0;
+      if (cbPrefs.persona === 'dispatcher') { rate = 1.03; pitch = 0.96; }
+      else if (cbPrefs.persona === 'trucker') { rate = 0.93; pitch = 0.84; }
+      else if (cbPrefs.persona === 'storm') { rate = 1.08; pitch = 1.02; }
+
+      if (cbPrefs.tone === 'deep') pitch = Math.max(0.62, pitch - 0.18);
+      else if (cbPrefs.tone === 'bright') pitch = Math.min(1.42, pitch + 0.18);
+
+      utt.rate = rate;
+      utt.pitch = pitch;
+      utt.volume = 1.0;
+
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        stopCBStaticBed();
+        playCBRogerBeep();
+        setTimeout(() => {
+          cbSpeaking = false;
+          drainCBQueue();
+        }, 320);
+      };
+
+      utt.onstart = () => startCBStaticBed();
+      utt.onend = done;
+      utt.onerror = done;
+      // Safety timeout in case a mobile browser drops onend
+      setTimeout(done, 15000);
+
+      window.speechSynthesis.speak(utt);
+    } catch (e) {
+      stopCBStaticBed();
+      cbSpeaking = false;
+    }
+  }, delayMs);
+}
+
+function updateCBControlsUI() {
+  const chip = document.getElementById('cbChip');
+  if (chip) {
+    const outIcon = cbPrefs.output === 'pc' ? '🖥️' : (cbPrefs.output === 'both' ? '🔊' : '📻');
+    chip.textContent = cbPrefs.enabled ? `${outIcon} CB: ON` : '📻 CB: OFF';
+    chip.classList.toggle('cb-on', cbPrefs.enabled);
+  }
+  const bEn = document.getElementById('btnCbEnable');
+  if (bEn) {
+    bEn.textContent = cbPrefs.enabled ? '📻 CB Alerts: ON' : '📻 CB Alerts: OFF';
+    bEn.className = 'tbtn' + (cbPrefs.enabled ? ' on' : '');
+  }
+  const bFx = document.getElementById('btnCbFx');
+  if (bFx) {
+    bFx.textContent = cbPrefs.radioFx ? '📡 Walkie-Talkie FX: ON' : '📡 Walkie-Talkie FX: OFF';
+    bFx.className = 'tbtn' + (cbPrefs.radioFx ? ' on' : '');
+  }
+  for (const o of ['device', 'pc', 'both']) {
+    const el = document.getElementById('out_' + o);
+    if (el) el.classList.toggle('active-prof', cbPrefs.output === o);
+  }
+  const devRow = document.getElementById('cbDeviceVoiceRow');
+  const pcRow = document.getElementById('cbPcVoiceRow');
+  if (devRow) devRow.style.display = (cbPrefs.output === 'device' || cbPrefs.output === 'both') ? 'flex' : 'none';
+  if (pcRow) {
+    const showPC = (cbPrefs.output === 'pc' || cbPrefs.output === 'both');
+    pcRow.style.display = showPC ? 'flex' : 'none';
+    if (showPC) loadPCVoices();
+  }
+  const pcSel = document.getElementById('cbPcVoiceSelect');
+  if (pcSel && cbPrefs.pcVoice) pcSel.value = cbPrefs.pcVoice;
+
+  for (const p of ['dispatcher', 'trucker', 'copilot', 'storm']) {
+    const el = document.getElementById('persona_' + p);
+    if (el) el.classList.toggle('active-prof', cbPrefs.persona === p);
+  }
+  for (const t of ['deep', 'normal', 'bright']) {
+    const el = document.getElementById('tone_' + t);
+    if (el) el.classList.toggle('active-prof', cbPrefs.tone === t);
+  }
+  const mapA = { btnCbWeather: cbPrefs.alertWeather, btnCbIce: cbPrefs.alertIce, btnCbMiles: cbPrefs.alertMiles };
+  for (const [id, val] of Object.entries(mapA)) {
+    const el = document.getElementById(id);
+    if (el) el.className = 'tbtn' + (val ? ' on' : '');
+  }
+}
+
+function toggleCBEnabled() {
+  cbPrefs.enabled = !cbPrefs.enabled;
+  pushCBPrefsToServer();
+  updateCBControlsUI();
+  ensureCBAudio();
+  if (cbPrefs.enabled) {
+    const outLbl = cbPrefs.output === 'pc' ? 'PC Speakers' : (cbPrefs.output === 'both' ? 'PC + Device' : 'This Device');
+    showToast(`📻 CB Radio Alerts ON (${outLbl})`, 'ok');
+    if (cbPrefs.output === 'device' || cbPrefs.output === 'both') {
+      playCBSquelchIn();
+      setTimeout(playCBRogerBeep, 160);
+    }
+  } else {
+    cbQueue = [];
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    stopCBStaticBed();
+    showToast('📻 CB Radio Voice Alerts Muted', '');
+  }
+}
+
+function setCBOutput(out) {
+  cbPrefs.output = out;
+  pushCBPrefsToServer();
+  updateCBControlsUI();
+  const labels = { device: '📱 CB Audio: This Device', pc: '🖥️ CB Audio: PC Speakers / Headset', both: '🔊 CB Audio: PC + This Device' };
+  showToast(labels[out] || 'Audio output updated', 'ok');
+}
+
+function toggleCBFx() {
+  cbPrefs.radioFx = !cbPrefs.radioFx;
+  pushCBPrefsToServer();
+  updateCBControlsUI();
+  if (cbPrefs.radioFx && (cbPrefs.output === 'device' || cbPrefs.output === 'both')) playCBSquelchIn();
+}
+
+function setCBPersona(p) {
+  cbPrefs.persona = p;
+  pushCBPrefsToServer();
+  updateCBControlsUI();
+}
+
+function setCBTone(t) {
+  cbPrefs.tone = t;
+  pushCBPrefsToServer();
+  updateCBControlsUI();
+}
+
+function onCBVoiceChange() {
+  const sel = document.getElementById('cbVoiceSelect');
+  if (sel) {
+    cbPrefs.voiceURI = sel.value;
+    saveCBPrefs();
+  }
+}
+
+function onCBPcVoiceChange() {
+  const sel = document.getElementById('cbPcVoiceSelect');
+  if (sel) {
+    cbPrefs.pcVoice = sel.value;
+    pushCBPrefsToServer();
+  }
+}
+
+function toggleCBAlert(kind) {
+  if (kind === 'weather') cbPrefs.alertWeather = !cbPrefs.alertWeather;
+  if (kind === 'ice') cbPrefs.alertIce = !cbPrefs.alertIce;
+  if (kind === 'milestones') cbPrefs.alertMiles = !cbPrefs.alertMiles;
+  pushCBPrefsToServer();
+  updateCBControlsUI();
+}
+
+async function testCBVoice() {
+  const playLocal = (cbPrefs.output === 'device' || cbPrefs.output === 'both');
+  const playPC = (cbPrefs.output === 'pc' || cbPrefs.output === 'both');
+  if (playLocal) {
+    if (!('speechSynthesis' in window)) {
+      showToast('Voice synthesis not supported on this browser', 'err');
+    } else {
+      ensureCBAudio();
+      const city = (state && state.weather && state.weather.locationName)
+        ? state.weather.locationName.replace(/\s*\([A-Z0-9]+\)\s*$/, '')
+        : 'Des Moines';
+      const tempF = (state && state.weather) ? state.weather.temperatureF : 24;
+      const desc = (state && state.weather && state.weather.description) ? state.weather.description : 'Light Snow';
+      const icy = !!(state && state.settings && state.settings.icyHandlingActive);
+      const msg = formatCBMessage('weather', { city, tempF, desc, icy });
+      queueCBSpeech(msg, true);
+    }
+  }
+  if (playPC) {
+    try {
+      const res = await postJSON('/api/cb/test', {});
+      showToast((res && res.message) ? res.message : '📻 Transmitting CB Radio on PC...', 'ok');
+    } catch (e) {
+      showToast('Could not trigger PC CB Radio', 'err');
+    }
+  } else {
+    showToast('📻 Transmitting CB Radio on this device...', 'ok');
+  }
+}
+
+function checkCBTriggers(st, hasJob, destFull, routeMiles) {
+  if (!st || !st.weather) return;
+  const cat = st.weather.category || '';
+  const icy = !!st.settings.icyHandlingActive;
+  const cleanCity = (st.weather.locationName || 'your location').replace(/\s*\([A-Z0-9]+\)\s*$/, '');
+
+  // Seed initial state silently so page open/refresh never blares unexpectedly
+  if (!cbSeeded) {
+    cbSeeded = true;
+    cbLastCategory = cat;
+    cbLastIcy = icy;
+    cbLastDestKey = hasJob ? destFull : '';
+    if (hasJob && routeMiles > 0) {
+      for (const m of [100, 50, 25, 10]) {
+        if (routeMiles <= m) cbAnnouncedMilestones[m] = true;
+      }
+    }
+    return;
+  }
+
+  // 1. Weather profile transition alert (only speak on this device if output is 'device' or 'both')
+  const playLocal = cbPrefs.enabled && (cbPrefs.output === 'device' || cbPrefs.output === 'both');
+  if (cat && cat !== cbLastCategory) {
+    cbLastCategory = cat;
+    if (playLocal && cbPrefs.alertWeather) {
+      queueCBSpeech(formatCBMessage('weather', {
+        city: cleanCity,
+        tempF: st.weather.temperatureF,
+        desc: st.weather.description || st.weather.profileLabel,
+        icy
+      }), false);
+    }
+    cbLastIcy = icy; // Already mentioned in weather callout if icy
+  } else if (icy && !cbLastIcy) {
+    // 2. Standalone Icy Road alert if temperature crossed into icy handling
+    cbLastIcy = true;
+    if (playLocal && cbPrefs.alertIce) {
+      queueCBSpeech(formatCBMessage('ice', {
+        city: cleanCity,
+        tempF: st.weather.temperatureF
+      }), false);
+    }
+  } else if (!icy) {
+    cbLastIcy = false;
+  }
+
+  // 3. Trip distance milestones (100, 50, 25, 10 miles remaining)
+  if (hasJob && destFull) {
+    if (destFull !== cbLastDestKey) {
+      cbLastDestKey = destFull;
+      cbAnnouncedMilestones = {};
+      for (const m of [100, 50, 25, 10]) {
+        if (routeMiles > 0 && routeMiles <= m) cbAnnouncedMilestones[m] = true;
+      }
+    } else if (routeMiles > 0 && playLocal && cbPrefs.alertMiles) {
+      for (const m of [100, 50, 25, 10]) {
+        if (routeMiles <= m && !cbAnnouncedMilestones[m]) {
+          cbAnnouncedMilestones[m] = true;
+          queueCBSpeech(formatCBMessage('milestone', {
+            dest: destFull,
+            miles: m,
+            desc: st.weather.description || st.weather.profileLabel,
+            tempF: st.weather.temperatureF
+          }), false);
+          break;
+        }
+      }
+    }
+  } else {
+    cbLastDestKey = '';
+    cbAnnouncedMilestones = {};
+  }
+}
 
 // Map styles (100% free, zero API keys required!):
 const MAP_STYLES = [
@@ -1282,6 +1918,24 @@ async function refresh() {
       const el = document.getElementById('prof_' + c);
       if (el) el.classList.toggle('active-prof', activeCat === c);
     }
+
+    // Sync CB preferences from PC server (unless we just pushed a change within 2.5s)
+    if (st.settings && st.settings.cb && (Date.now() - cbLastSyncPushAt) > 2500) {
+      const scb = st.settings.cb;
+      let changed = false;
+      for (const k of ['enabled', 'output', 'radioFx', 'persona', 'pcVoice', 'tone', 'alertWeather', 'alertIce', 'alertMiles']) {
+        if (scb[k] !== undefined && cbPrefs[k] !== scb[k]) {
+          cbPrefs[k] = scb[k];
+          changed = true;
+        }
+      }
+      if (changed) {
+        saveCBPrefs();
+        updateCBControlsUI();
+      }
+    }
+
+    checkCBTriggers(st, hasJob, destFull, routeMiles);
   } catch (e) {
     document.getElementById('connDot').className = 'dot';
     document.getElementById('connStatus').textContent = 'Reconnecting...';
@@ -1292,6 +1946,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') requestWakeLock();
 });
 
+if ('speechSynthesis' in window) {
+  populateCBVoices();
+  window.speechSynthesis.onvoiceschanged = populateCBVoices;
+}
+updateCBControlsUI();
 initMap();
 updateMapButtons();
 requestWakeLock();

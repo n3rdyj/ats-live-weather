@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.5</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.6</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -423,6 +423,60 @@
       <a href="/tablet" target="_blank" style="text-decoration:none;">
         <button class="secondary">🗺️ Open Live Radar Display on This PC &rarr;</button>
       </a>
+    </div>
+  </div>
+
+  <div class="card" style="border-color:#0f766e;">
+    <h2>📻 CB Radio / Walkie-Talkie Voice Weather Co-Pilot</h2>
+    <div class="control-row">
+      <div>
+        <strong>Enable CB Radio Voice Alerts</strong>
+        <div class="control-sub">Announces weather changes, icy roads, and delivery milestones automatically — plays through your <strong>PC speakers/headset</strong> (no phone needed!), your <strong>phone/tablet</strong>, or <strong>both</strong>.</div>
+      </div>
+      <button id="cbEnabledBtn" class="secondary" onclick="togglePCSettingCB('enabled')">OFF</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Audio Output Device</strong>
+        <div class="control-sub">PC Speakers mode filters your Windows voice through a real 320–2650 Hz walkie-talkie bandpass DSP + PTT squelch static &amp; CB roger-beep!</div>
+      </div>
+      <select id="cbOutputSelect" onchange="updatePCSettingCB({output: this.value})">
+        <option value="pc">🖥️ PC Speakers / Headset</option>
+        <option value="device">📱 Phone / Tablet Companion</option>
+        <option value="both">🔊 Both (PC + Phone/Tablet)</option>
+      </select>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Walkie-Talkie / CB Radio Sound FX</strong>
+        <div class="control-sub">Adds PTT mic-click, squelch static burst, 320–2650 Hz radio voice filter, subtle crackle, and classic dual-tone CB roger-beep.</div>
+      </div>
+      <button id="cbFxBtn" class="toggle-on" onclick="togglePCSettingCB('radioFx')">ON (CB Radio FX)</button>
+    </div>
+    <div class="control-row">
+      <div>
+        <strong>Radio Persona, Windows Voice &amp; Tone</strong>
+        <div class="control-sub">Choose a TruckSim-style radio personality plus any installed Windows male/female/accent voice and pitch tone.</div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+        <select id="cbPersonaSelect" onchange="updatePCSettingCB({persona: this.value})">
+          <option value="dispatcher">🚛 CB Dispatcher</option>
+          <option value="trucker">🤠 Veteran Trucker</option>
+          <option value="copilot">🧭 Calm Co-Pilot</option>
+          <option value="storm">⛈️ Storm Spotter</option>
+        </select>
+        <select id="cbPcVoiceSel" onchange="updatePCSettingCB({pcVoice: this.value})">
+          <option value="">Default Windows Voice</option>
+        </select>
+        <select id="cbToneSelect" onchange="updatePCSettingCB({tone: this.value})">
+          <option value="deep">🎙️ Deep Tone</option>
+          <option value="normal">🎙️ Normal Tone</option>
+          <option value="bright">🎙️ Higher Tone</option>
+        </select>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="primary" onclick="testPCVoiceCB()">🔊 Test CB Radio on PC Speakers</button>
     </div>
   </div>
 
@@ -804,6 +858,24 @@ async function refresh() {
     }
     document.getElementById('timeSyncSelect').value = st.settings.timeSyncMode;
 
+    if (st.settings.cb) {
+      const cb = st.settings.cb;
+      const cbBtn = document.getElementById('cbEnabledBtn');
+      cbBtn.textContent = cb.enabled ? 'ON (Active)' : 'OFF';
+      cbBtn.className = cb.enabled ? 'toggle-on' : 'secondary';
+      const fxBtn = document.getElementById('cbFxBtn');
+      fxBtn.textContent = cb.radioFx ? 'ON (CB Radio FX)' : 'OFF (Clean Voice)';
+      fxBtn.className = cb.radioFx ? 'toggle-on' : 'secondary';
+      document.getElementById('cbOutputSelect').value = cb.output || 'device';
+      document.getElementById('cbPersonaSelect').value = cb.persona || 'dispatcher';
+      document.getElementById('cbToneSelect').value = cb.tone || 'normal';
+      if (!window._pcVoicesLoaded) {
+        loadUIWindowsVoices(cb.pcVoice || '');
+      } else {
+        document.getElementById('cbPcVoiceSel').value = cb.pcVoice || '';
+      }
+    }
+
     renderProfiles(st.settings.weatherProfiles || {}, activeCat);
 
     const s = st.setup;
@@ -862,6 +934,45 @@ async function refresh() {
 
 refresh();
 setInterval(refresh, 1500);
+
+async function loadUIWindowsVoices(selected) {
+  window._pcVoicesLoaded = true;
+  try {
+    const res = await fetch('/api/cb/voices');
+    if (!res.ok) return;
+    const data = await res.json();
+    const sel = document.getElementById('cbPcVoiceSel');
+    sel.innerHTML = '<option value="">Default Windows Voice</option>';
+    for (const v of (data.voices || [])) {
+      const opt = document.createElement('option');
+      opt.value = v.name;
+      opt.textContent = `[${v.culture || 'EN'} • ${v.gender || 'Voice'}] ${v.name}`;
+      if (v.name === selected) opt.selected = true;
+      sel.appendChild(opt);
+    }
+  } catch (e) {}
+}
+
+async function updatePCSettingCB(patch) {
+  const cur = (currentState && currentState.settings && currentState.settings.cb)
+    ? Object.assign({}, currentState.settings.cb)
+    : { enabled: false, output: 'pc', radioFx: true, persona: 'dispatcher', pcVoice: '', tone: 'normal', alertWeather: true, alertIce: true, alertMiles: true };
+  Object.assign(cur, patch);
+  await postJSON('/api/settings', { cb: cur });
+  refresh();
+}
+
+async function togglePCSettingCB(field) {
+  const cur = (currentState && currentState.settings && currentState.settings.cb) ? currentState.settings.cb[field] : false;
+  const patch = {};
+  patch[field] = !cur;
+  await updatePCSettingCB(patch);
+}
+
+async function testPCVoiceCB() {
+  await postJSON('/api/cb/test', {});
+  refresh();
+}
 </script>
 </body>
 </html>

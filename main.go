@@ -58,6 +58,7 @@ type AppSettings struct {
 	TabletMode           bool                          `json:"tabletMode"`
 	HidePCHUD            bool                          `json:"hidePcHud"`
 	HUDCorner            string                        `json:"hudCorner"`
+	CB                   CBVoiceSettings               `json:"cb"`
 	WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
 }
 
@@ -74,6 +75,7 @@ type AppState struct {
 	connectedAt          time.Time
 	unpausedAt           time.Time
 	fastTraveledAt       time.Time
+	manualTestHoldUntil  time.Time
 	lat                  float64
 	lon                  float64
 	prevCoordX           float64
@@ -111,6 +113,11 @@ type AppState struct {
 	settingsLoc          string
 	lastWarnAt           time.Time
 	lastAutoAttemptAt    time.Time
+	cbSeeded             bool
+	cbLastCategory       string
+	cbLastIcy            bool
+	cbLastDestKey        string
+	cbAnnouncedMiles     map[int]bool
 }
 
 func newAppState(demoMode, offlineMode bool) *AppState {
@@ -134,11 +141,13 @@ func newAppState(demoMode, offlineMode bool) *AppState {
 			SlipperySnowHandling: true, // Automatic slippery braking/stability in snow & freezing precip
 			DryHandling:          DetectATSHandlingBaseline(),
 			HUDCorner:            "top-left",
+			CB:                   DefaultCBVoiceSettings(),
 			WeatherProfiles:      DefaultWeatherProfiles(),
 		},
-		controller:  NewSyncController(),
-		demo:        NewDemoSimulator(),
-		routeMgr:    NewRouteManager(),
+		controller:       NewSyncController(),
+		demo:             NewDemoSimulator(),
+		routeMgr:         NewRouteManager(),
+		cbAnnouncedMiles: map[int]bool{},
 		updateInfo:  UpdateInfo{CurrentVersion: AppVersion, DownloadURL: GitHubReleasesPageURL},
 		settingsLoc: loc,
 	}
@@ -183,6 +192,19 @@ func (s *AppState) loadSettings() {
 	}
 	if s.settings.HUDCorner == "" {
 		s.settings.HUDCorner = "top-left"
+	}
+	if _, hasCB := raw["cb"]; !hasCB {
+		s.settings.CB = DefaultCBVoiceSettings()
+	} else {
+		if s.settings.CB.Output == "" {
+			s.settings.CB.Output = "device"
+		}
+		if s.settings.CB.Persona == "" {
+			s.settings.CB.Persona = "dispatcher"
+		}
+		if s.settings.CB.Tone == "" {
+			s.settings.CB.Tone = "normal"
+		}
 	}
 	defaults := DefaultWeatherProfiles()
 	if s.settings.WeatherProfiles == nil {
@@ -498,6 +520,15 @@ func (s *AppState) tick() bool {
 	}
 
 	if s.weather != nil {
+		// Check automatic PC CB Radio Voice Co-Pilot alerts (runs silently in background if PC/Both selected)
+		s.checkPCCBTriggersLocked(frame)
+
+		// If the user just clicked a manual Test Weather Profile button, hold automatic
+		// weather/handling overrides for 45s so handling doesn't double-inject 1s later.
+		// Real-time driving syncs & manual "Sync Live Weather" are completely unaffected!
+		if !s.manualTestHoldUntil.IsZero() && now.Before(s.manualTestHoldUntil) {
+			return true
+		}
 		cooldown := 45 * time.Second
 		if demoMode {
 			cooldown = 0
@@ -657,6 +688,8 @@ func (s *AppState) TriggerTestProfile(category string) ActionResult {
 		if s.dispatchBatch(summary, cmds, true) {
 			s.pendingManual = nil
 			s.pendingManualSummary = ""
+			s.lastAutoAttemptAt = time.Now()
+			s.manualTestHoldUntil = time.Now().Add(45 * time.Second)
 			s.controller.MarkWeatherApplied(category, rule.WeatherIndex, rule.SkyboxIndex, lockRain, time.Now())
 			if hasHandling {
 				s.controller.MarkHandlingApplied(targetIcy)
@@ -695,6 +728,8 @@ func (s *AppState) TriggerForceWeather() ActionResult {
 	}
 
 	now := time.Now()
+	// Manual "Sync Live Weather" cancels any manual test hold so real-time weather resumes immediately.
+	s.manualTestHoldUntil = time.Time{}
 	if s.weather != nil && s.settings.WheelSafeStoppedOnly && s.truckMoving {
 		cmds, summary, _, _ := s.buildForceWeatherCmdsLocked(now)
 		s.pendingManual = cmds
@@ -753,6 +788,7 @@ func (s *AppState) TriggerForceWeather() ActionResult {
 			s.pendingManual = nil
 			s.pendingManualSummary = ""
 			s.pendingAutoReason = ""
+			s.lastAutoAttemptAt = time.Now()
 			s.controller.MarkWeatherApplied(
 				s.weather.Category,
 				s.weather.ATSWeatherIndex,
@@ -862,6 +898,7 @@ func (s *AppState) TriggerForceTime() ActionResult {
 			s.pendingManual = nil
 			s.pendingManualSummary = ""
 			s.pendingAutoReason = ""
+			s.lastAutoAttemptAt = time.Now()
 			s.controller.MarkTimeApplied()
 			s.setActionStatusLocked("applied", "Synced ATS clock to "+timeStr+"!")
 		} else {
@@ -873,6 +910,137 @@ func (s *AppState) TriggerForceTime() ActionResult {
 		}
 	}()
 	return ActionResult{OK: true, State: "syncing", Message: "Syncing ATS clock to " + timeStr + "..."}
+}
+
+func (s *AppState) TriggerTestCBOnPC() ActionResult {
+	s.mu.Lock()
+	cfg := s.settings.CB
+	city := "Des Moines"
+	tempF := 24.0
+	desc := "Light Snow"
+	icy := s.settings.IcyHandlingActive
+	if s.weather != nil {
+		if s.weather.LocationName != "" {
+			city = s.weather.LocationName
+		}
+		tempF = s.weather.TemperatureF
+		if s.weather.Description != "" {
+			desc = s.weather.Description
+		} else if s.weather.ProfileLabel != "" {
+			desc = s.weather.ProfileLabel
+		}
+	}
+	msg := FormatCBMessage("weather", cfg.Persona, city, desc, "", tempF, icy, 0)
+	s.addLog("CB Radio (PC Test): " + msg)
+	s.mu.Unlock()
+
+	go func() {
+		if err := SpeakPCVoice(msg, cfg); err != nil {
+			s.mu.Lock()
+			s.addLog("CB Radio PC playback error: " + err.Error())
+			s.mu.Unlock()
+		}
+	}()
+	return ActionResult{OK: true, State: "applied", Message: "📻 Transmitting CB Radio on PC speakers..."}
+}
+
+func (s *AppState) checkPCCBTriggersLocked(frame TelemetryFrame) {
+	if s.weather == nil {
+		return
+	}
+	cat := s.weather.Category
+	icy := s.settings.IcyHandlingActive
+	city := s.weather.LocationName
+	desc := s.weather.Description
+	if desc == "" {
+		desc = s.weather.ProfileLabel
+	}
+	tempF := s.weather.TemperatureF
+	dest := strings.TrimSpace(frame.CityDst)
+	miles := frame.RouteDistMiles
+
+	if !s.cbSeeded {
+		s.cbSeeded = true
+		s.cbLastCategory = cat
+		s.cbLastIcy = icy
+		if frame.OnJob && dest != "" {
+			s.cbLastDestKey = dest
+			for _, m := range []int{100, 50, 25, 10} {
+				if miles > 0 && miles <= float64(m) {
+					s.cbAnnouncedMiles[m] = true
+				}
+			}
+		}
+		return
+	}
+
+	cfg := s.settings.CB
+	playOnPC := cfg.Enabled && (cfg.Output == "pc" || cfg.Output == "both")
+
+	if cat != "" && cat != s.cbLastCategory {
+		s.cbLastCategory = cat
+		if playOnPC && cfg.AlertWeather {
+			msg := FormatCBMessage("weather", cfg.Persona, city, desc, dest, tempF, icy, 0)
+			s.addLog("CB Radio (PC): " + msg)
+			go func(text string, c CBVoiceSettings) { _ = SpeakPCVoice(text, c) }(msg, cfg)
+		}
+		s.cbLastIcy = icy
+	} else if icy && !s.cbLastIcy {
+		s.cbLastIcy = true
+		if playOnPC && cfg.AlertIce {
+			msg := FormatCBMessage("ice", cfg.Persona, city, desc, dest, tempF, true, 0)
+			s.addLog("CB Radio (PC): " + msg)
+			go func(text string, c CBVoiceSettings) { _ = SpeakPCVoice(text, c) }(msg, cfg)
+		}
+	} else if !icy {
+		s.cbLastIcy = false
+	}
+
+	if frame.OnJob && dest != "" {
+		if dest != s.cbLastDestKey {
+			s.cbLastDestKey = dest
+			s.cbAnnouncedMiles = map[int]bool{}
+			for _, m := range []int{100, 50, 25, 10} {
+				if miles > 0 && miles <= float64(m) {
+					s.cbAnnouncedMiles[m] = true
+				}
+			}
+		} else if miles > 0 && playOnPC && cfg.AlertMiles {
+			for _, m := range []int{100, 50, 25, 10} {
+				if miles <= float64(m) && !s.cbAnnouncedMiles[m] {
+					s.cbAnnouncedMiles[m] = true
+					msg := FormatCBMessage("milestone", cfg.Persona, city, desc, dest, tempF, icy, m)
+					s.addLog("CB Radio (PC): " + msg)
+					go func(text string, c CBVoiceSettings) { _ = SpeakPCVoice(text, c) }(msg, cfg)
+					break
+				}
+			}
+		}
+	} else {
+		s.cbLastDestKey = ""
+		s.cbAnnouncedMiles = map[int]bool{}
+	}
+}
+
+func (s *AppState) applyCBPatchLocked(p *CBVoiceSettings) {
+	if p == nil {
+		return
+	}
+	if p.Output == "device" || p.Output == "pc" || p.Output == "both" {
+		s.settings.CB.Output = p.Output
+	}
+	if p.Persona == "dispatcher" || p.Persona == "trucker" || p.Persona == "copilot" || p.Persona == "storm" {
+		s.settings.CB.Persona = p.Persona
+	}
+	if p.Tone == "deep" || p.Tone == "normal" || p.Tone == "bright" {
+		s.settings.CB.Tone = p.Tone
+	}
+	s.settings.CB.Enabled = p.Enabled
+	s.settings.CB.RadioFX = p.RadioFX
+	s.settings.CB.PCVoice = p.PCVoice
+	s.settings.CB.AlertWeather = p.AlertWeather
+	s.settings.CB.AlertIce = p.AlertIce
+	s.settings.CB.AlertMiles = p.AlertMiles
 }
 
 // CheckUpdatesAsync checks GitHub Releases in the background without blocking ATS or the UI.
@@ -1005,10 +1173,11 @@ func main() {
 	})
 	tunnelMux.HandleFunc("/api/settings", func(w http.ResponseWriter, r *http.Request) {
 		var patch struct {
-			LiveKeys             *bool `json:"liveKeys"`
-			WheelSafeStoppedOnly *bool `json:"wheelSafeStoppedOnly"`
-			HidePCHUD            *bool `json:"hidePcHud"`
-			SlipperySnowHandling *bool `json:"slipperySnowHandling"`
+			LiveKeys             *bool            `json:"liveKeys"`
+			WheelSafeStoppedOnly *bool            `json:"wheelSafeStoppedOnly"`
+			HidePCHUD            *bool            `json:"hidePcHud"`
+			SlipperySnowHandling *bool            `json:"slipperySnowHandling"`
+			CB                   *CBVoiceSettings `json:"cb"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&patch)
 		app.mu.Lock()
@@ -1032,10 +1201,23 @@ func main() {
 			app.settings.SlipperySnowHandling = *patch.SlipperySnowHandling
 			app.addLog(fmt.Sprintf("Snow/Ice Handling set to %v (tablet)", *patch.SlipperySnowHandling))
 		}
+		if patch.CB != nil {
+			app.applyCBPatchLocked(patch.CB)
+			app.addLog(fmt.Sprintf("CB Radio Voice Co-Pilot updated (enabled=%v, output=%s)", app.settings.CB.Enabled, app.settings.CB.Output))
+		}
 		app.saveSettings()
 		app.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	tunnelMux.HandleFunc("/api/cb/voices", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"voices": ListPCVoices()})
+	})
+	tunnelMux.HandleFunc("/api/cb/test", func(w http.ResponseWriter, r *http.Request) {
+		res := app.TriggerTestCBOnPC()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(res)
 	})
 	tunnelMux.HandleFunc("/api/force-weather", func(w http.ResponseWriter, r *http.Request) {
 		res := app.TriggerForceWeather()
@@ -1151,6 +1333,7 @@ func main() {
 			SlipperySnowHandling *bool                         `json:"slipperySnowHandling"`
 			TabletMode           *bool                         `json:"tabletMode"`
 			HidePCHUD            *bool                         `json:"hidePcHud"`
+			CB                   *CBVoiceSettings              `json:"cb"`
 			RedetectHandling     bool                          `json:"redetectHandling"`
 			WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
 			ResetProfiles        bool                          `json:"resetProfiles"`
@@ -1234,6 +1417,10 @@ func main() {
 				app.addLog("Restored PC Screen HUD.")
 			}
 		}
+		if patch.CB != nil {
+			app.applyCBPatchLocked(patch.CB)
+			app.addLog(fmt.Sprintf("CB Radio Voice Co-Pilot updated (enabled=%v, output=%s)", app.settings.CB.Enabled, app.settings.CB.Output))
+		}
 		if patch.RedetectHandling {
 			if !app.settings.IcyHandlingActive {
 				app.settings.DryHandling = DetectATSHandlingBaseline()
@@ -1277,6 +1464,17 @@ func main() {
 
 	mux.HandleFunc("/api/force-time", func(w http.ResponseWriter, r *http.Request) {
 		res := app.TriggerForceTime()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(res)
+	})
+
+	mux.HandleFunc("/api/cb/voices", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"voices": ListPCVoices()})
+	})
+
+	mux.HandleFunc("/api/cb/test", func(w http.ResponseWriter, r *http.Request) {
+		res := app.TriggerTestCBOnPC()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	})

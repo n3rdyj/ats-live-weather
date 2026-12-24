@@ -561,6 +561,27 @@ func formatNWSLocationName(relCity, relState, stationID, stationName string) str
 	return stationID
 }
 
+// UpgradeFreezingPrecip promotes rain / unknown automated precipitation ("UP") at or below 32°F
+// to the dedicated Snow profile so freezing stations (e.g. 18°F UP in Iowa) classify as [Snow • ICY].
+func UpgradeFreezingPrecip(
+	cat, icon string,
+	atsWeather, atsSkybox int,
+	tempF float64,
+	profiles map[string]WeatherProfileRule,
+) (string, string, int, int) {
+	if cat == "rain" && tempF <= 32.0 {
+		if len(profiles) == 0 {
+			profiles = DefaultWeatherProfiles()
+		}
+		rule, ok := profiles["snow"]
+		if !ok {
+			rule = DefaultWeatherProfiles()["snow"]
+		}
+		return "snow", "🌨️", rule.WeatherIndex, rule.SkyboxIndex
+	}
+	return cat, icon, atsWeather, atsSkybox
+}
+
 // FetchNWSWeather pulls real-time observed US FAA/NWS airport (METAR/ASOS) weather from api.weather.gov.
 // It prioritizes real 4-letter US ICAO airport stations with fresh timestamps and complete sky/weather
 // instrumentation, skipping high-elevation RAWS/backcountry thermometers that lack sky sensors.
@@ -668,6 +689,9 @@ func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (
 		profiles,
 	)
 
+	tempF := chosenTempC*9.0/5.0 + 32.0
+	cat, icon, atsWeather, atsSkybox = UpgradeFreezingPrecip(cat, icon, atsWeather, atsSkybox, tempF, profiles)
+
 	// Convert wind speed properly regardless of whether NWS returns km/h or m/s.
 	windKmh := 0.0
 	if obs.Properties.WindSpeed.Value != nil {
@@ -713,7 +737,7 @@ func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (
 		ATSWeatherIndex:  atsWeather,
 		ATSSkyboxIndex:   atsSkybox,
 		TemperatureC:     chosenTempC,
-		TemperatureF:     chosenTempC*9.0/5.0 + 32.0,
+		TemperatureF:     tempF,
 		WindSpeedKmh:     windKmh,
 		WindSpeedMph:     windKmh * 0.621371,
 		CloudCoverPct:    clouds,

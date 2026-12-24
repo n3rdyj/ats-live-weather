@@ -578,3 +578,52 @@ func TestCargoTelemetryAndRouteDisambiguation(t *testing.T) {
 		t.Fatalf("unexpected downsampled route: len=%d", len(ds))
 	}
 }
+
+func TestFreezingUnknownPrecipUpgradesToSnow(t *testing.T) {
+	profiles := DefaultWeatherProfiles()
+
+	// Automated station in Iowa reporting UP (Unknown Precipitation) at 18°F must become Snow, not Rain!
+	_, cat, icon, w, sky := ClassifyNWSCondition("Unknown Precipitation and Fog/Mist", nil, nil, nil, "KIIB 241755Z AUTO 32009KT 2SM UP BR OVC008 M08/M09 A3010", true, profiles)
+	cat, icon, w, sky = UpgradeFreezingPrecip(cat, icon, w, sky, 18.0, profiles)
+	if cat != "snow" || w != 1 || icon != "🌨️" {
+		t.Fatalf("expected 18F UP to upgrade to snow, got cat=%s icon=%s w=%d sky=%d", cat, icon, w, sky)
+	}
+
+	// Same UP at 45°F stays rain!
+	catWarm, _, _, _ := UpgradeFreezingPrecip("rain", "🌧️", 1, 1, 45.0, profiles)
+	if catWarm != "rain" {
+		t.Fatalf("expected 45F rain to remain rain, got %s", catWarm)
+	}
+}
+
+func TestCBRadioDSPAndMessageFormatting(t *testing.T) {
+	// 1. Persona formatting strips station code cleanly and adds icy warning
+	msg := FormatCBMessage("weather", "dispatcher", "Des Moines (KDSM)", "Light Snow", "", 21.4, true, 0)
+	if !strings.Contains(msg, "Breaker 1 9") || !strings.Contains(msg, "Des Moines") || strings.Contains(msg, "KDSM") || !strings.Contains(msg, "icy road") {
+		t.Fatalf("unexpected dispatcher CB message: %q", msg)
+	}
+	msgMile := FormatCBMessage("milestone", "trucker", "Greeley", "Overcast", "Denver", 32.0, false, 50)
+	if !strings.Contains(msgMile, "50 miles") || !strings.Contains(msgMile, "Denver") {
+		t.Fatalf("unexpected milestone CB message: %q", msgMile)
+	}
+
+	// 2. Pure-Go CB Radio bandpass + PTT squelch + roger beep DSP outputs valid extended PCM16 WAV
+	sr := 22050
+	rawSamples := make([]float64, sr/2) // 0.5s sine tone voice surrogate
+	for i := range rawSamples {
+		rawSamples[i] = 0.5 * math.Sin(2.0*math.Pi*600.0*float64(i)/float64(sr))
+	}
+	rawWAV := encodeMonoPCM16WAV(rawSamples, sr)
+
+	outWAV, err := ApplyCBRadioDSP(rawWAV, true)
+	if err != nil {
+		t.Fatalf("ApplyCBRadioDSP failed: %v", err)
+	}
+	if len(outWAV) <= len(rawWAV) {
+		t.Fatalf("expected CB DSP WAV (with squelch + roger beep) to be longer than raw WAV (%d <= %d)", len(outWAV), len(rawWAV))
+	}
+	parsed, outSR, err := parsePCM16WAV(outWAV)
+	if err != nil || outSR != sr || len(parsed) < len(rawSamples) {
+		t.Fatalf("CB DSP output WAV did not parse cleanly: err=%v sr=%d len=%d", err, outSR, len(parsed))
+	}
+}
