@@ -41,6 +41,7 @@ const (
 
 	vkShift    = 0x10
 	vkControl  = 0x11
+	vkMenu     = 0x12 // Alt
 	vkCapital  = 0x14 // Caps Lock
 	scanShift  = 0x2A
 	vkGrave    = 0xC0
@@ -246,9 +247,9 @@ func tapPhysicalKey(vk, scan uint16) {
 
 func tapHWKey(vk, scan uint16) {
 	sendHWKey(vk, scan, false)
-	time.Sleep(35 * time.Millisecond)
+	time.Sleep(45 * time.Millisecond)
 	sendHWKey(vk, scan, true)
-	time.Sleep(25 * time.Millisecond)
+	time.Sleep(30 * time.Millisecond)
 }
 
 func isCapsLockOn() bool {
@@ -256,14 +257,15 @@ func isCapsLockOn() bool {
 	return (state & 0x0001) != 0
 }
 
-// waitForModifiersReleased waits briefly so Ctrl/Shift from a global hotkey (Ctrl+Shift+S/T)
+// waitForModifiersReleased waits briefly so Ctrl/Shift/Alt from a global hotkey or Alt-Tab
 // are released before we type into ATS's case-sensitive developer console.
 func waitForModifiersReleased(timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		sh, _, _ := procGetAsyncKeyState.Call(uintptr(vkShift))
 		ct, _, _ := procGetAsyncKeyState.Call(uintptr(vkControl))
-		if (sh&0x8000) == 0 && (ct&0x8000) == 0 {
+		al, _, _ := procGetAsyncKeyState.Call(uintptr(vkMenu))
+		if (sh&0x8000) == 0 && (ct&0x8000) == 0 && (al&0x8000) == 0 {
 			return
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -415,7 +417,9 @@ func SendATSConsoleBatch(summary string, cmds []string, autoFocus bool, heavyTex
 	}
 
 	// Step 3: Make sure ATS is connected, unpaused, and actively rendering smooth frames
-	// (not mid-loading screen or cab fade-in stutter).
+	// (not mid-loading screen, fast-travel load, or TMRealWalk cover fade).
+	// CRITICAL: If ATS does not render 8 consecutive smooth frames (400ms), abort cleanly
+	// BEFORE ever touching ` so we never type commands into the cab during a load hitch!
 	preFrame := ReadLiveSCSTelemetry()
 	if !preFrame.Connected {
 		return errors.New("ATS telemetry not active yet")
@@ -423,21 +427,29 @@ func SendATSConsoleBatch(summary string, cmds []string, autoFocus bool, heavyTex
 	if preFrame.Paused {
 		return errors.New("ATS is currently paused")
 	}
-	waitForSmoothRenderFrames(5, 50*time.Millisecond, 3*time.Second)
+	if !waitForSmoothRenderFrames(8, 50*time.Millisecond, 4*time.Second) {
+		return errors.New("ATS is busy loading or stuttering — deferred safely")
+	}
+
+	// Wait briefly if Ctrl, Shift, or Alt is still held from a global hotkey or Alt-Tab.
+	waitForModifiersReleased(500 * time.Millisecond)
+
+	// Final pre-flight check right before pressing ` (user may have hit Esc/Map during settle).
+	checkFrame := ReadLiveSCSTelemetry()
+	if !checkFrame.Connected || checkFrame.Paused {
+		return errors.New("ATS paused before console open")
+	}
 	if !IsATSFocused() {
 		return errors.New("ATS lost focus before console open")
 	}
 
-	// Wait briefly if Ctrl or Shift is still held from a global hotkey (Ctrl+Shift+S/T).
-	waitForModifiersReleased(500 * time.Millisecond)
-
 	// Step 4: ONE clean KEYEVENTF_SCANCODE ` tap to OPEN the console.
 	tapHWKey(vkGrave, scanGrave)
-	time.Sleep(240 * time.Millisecond)
+	time.Sleep(320 * time.Millisecond)
 
-	// Step 5: Type `exec /home/ats_lw.cfg`, sample GameTimeMinutes right before Enter, then press Enter.
+	// Step 5: Type `exec /home/0.cfg`, sample GameTimeMinutes right before Enter, then press Enter.
 	typeCommandHardware(atsExecConsoleCommand)
-	time.Sleep(90 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	preEnterGameTime := ReadLiveSCSTelemetry().GameTimeMinutes
 	tapHWKey(vkReturn, scanReturn)
 
@@ -457,14 +469,14 @@ func SendATSConsoleBatch(summary string, cmds []string, autoFocus bool, heavyTex
 	if hasTime {
 		waitForTimeJumpAndLiveFrames(preEnterGameTime, 12*time.Second)
 	} else {
-		settleDelay := 350 * time.Millisecond
+		settleDelay := 400 * time.Millisecond
 		if heavyTextureDelay && hasSkyboxOrWeather {
-			settleDelay = 1500 * time.Millisecond
+			settleDelay = 1600 * time.Millisecond
 		}
 		time.Sleep(settleDelay)
-		// Wait until ATS finishes any skybox/weather load hitch and renders 6 smooth frames (300ms).
-		waitForSmoothRenderFrames(6, 50*time.Millisecond, 5*time.Second)
-		time.Sleep(120 * time.Millisecond)
+		// Wait until ATS finishes any skybox/weather load hitch and renders 8 smooth frames (400ms).
+		waitForSmoothRenderFrames(8, 50*time.Millisecond, 6*time.Second)
+		time.Sleep(150 * time.Millisecond)
 	}
 
 	// Step 6: ONE clean KEYEVENTF_SCANCODE ` tap to CLOSE the console.

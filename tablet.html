@@ -23,6 +23,7 @@
     --accent: #38bdf8;
     --ok: #22c55e;
     --warn: #f59e0b;
+    --danger: #ef4444;
     --ice: #67e8f9;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -40,13 +41,18 @@
     width: 100vw;
     padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    position: relative;
   }
+
+  /* Slim Top Status Bar */
   .topbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 8px 12px;
+    padding: 7px 12px;
     background: var(--panel);
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
@@ -55,64 +61,75 @@
   .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
   .dot.ok { background: var(--ok); box-shadow: 0 0 10px rgba(34,197,94,0.8); }
   .dot.sim { background: var(--accent); box-shadow: 0 0 10px rgba(56,189,248,0.8); }
-  .brand-title { font-weight: 800; font-size: 0.94rem; letter-spacing: 0.03em; white-space: nowrap; }
-  .status-txt { font-size: 0.8rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .brand-title { font-weight: 800; font-size: 0.9rem; letter-spacing: 0.03em; white-space: nowrap; }
+  .status-txt { font-size: 0.78rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .top-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .chip {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 999px;
     padding: 4px 9px;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     font-weight: 700;
     color: var(--text);
     white-space: nowrap;
   }
   .chip.ice { border-color: var(--ice); background: rgba(103,232,249,0.16); color: var(--ice); }
   .chip-btn { cursor: pointer; }
-  .chip-btn:active { transform: scale(0.96); }
+  .chip-btn:active { transform: scale(0.95); }
 
-  /* Desktop / Tablet split-screen */
+  /* Full-Screen Single-Pane Native App Viewport (Phones + Tablets!) */
   .main {
-    display: grid;
-    grid-template-columns: 1.4fr 1fr;
-    flex: 1;
-    min-height: 0;
-  }
-
-  /* Map & Transparent Radar */
-  .map-wrap {
-    position: relative;
-    background: #0d1626;
-    border-right: 1px solid var(--border);
-    min-height: 0;
     display: flex;
     flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
   }
-  #radarMap { flex: 1; width: 100%; min-height: 0; background: #0d1626; }
+
+  /* TAB 1: 100% Full-Screen GPS + Transparent Weather Radar */
+  .map-view {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+  }
+  .map-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    background: #0d1626;
+  }
+  #radarMap { width: 100%; height: 100%; background: #0d1626; }
   /* Crisp Night GPS look: keeps US highways, shields, and city labels sharp & readable */
   .night-gps-tiles { filter: invert(92%) hue-rotate(185deg) brightness(92%) contrast(96%) saturate(115%); }
   .radar-tiles { mix-blend-mode: normal; }
 
   .map-overlay-top {
-    position: absolute; top: 10px; left: 10px; right: 10px; z-index: 600;
+    position: absolute; top: 10px; left: 52px; right: 10px; z-index: 600;
     display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; gap: 6px;
     flex-wrap: wrap;
   }
   .map-pill {
     pointer-events: auto;
-    background: rgba(11, 18, 32, 0.88);
+    background: rgba(11, 18, 32, 0.86);
     backdrop-filter: blur(6px);
     border: 1px solid var(--border);
     border-radius: 10px;
     padding: 5px 10px;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     font-weight: 700;
     color: var(--text);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .map-controls {
-    position: absolute; bottom: 12px; left: 10px; right: 10px; z-index: 600;
-    display: flex; justify-content: space-between; align-items: center; gap: 6px; pointer-events: none;
+    position: absolute; bottom: 10px; left: 10px; right: 10px; z-index: 600;
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 6px; pointer-events: none;
     flex-wrap: wrap;
   }
   .map-btn-group { display: flex; gap: 5px; pointer-events: auto; flex-wrap: wrap; }
@@ -122,11 +139,13 @@
     color: var(--text);
     border-radius: 9px;
     padding: 6px 9px;
-    font-size: 0.75rem;
+    font-size: 0.74rem;
     font-weight: 700;
     cursor: pointer;
   }
-  .map-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(56,189,248,0.18); }
+  .map-btn:active { transform: scale(0.95); }
+  .map-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(56,189,248,0.20); }
+
   .legend {
     pointer-events: auto;
     display: flex; align-items: center; gap: 6px;
@@ -134,84 +153,105 @@
     border: 1px solid var(--border);
     border-radius: 9px;
     padding: 4px 8px;
-    font-size: 0.7rem;
+    font-size: 0.68rem;
     color: var(--muted);
   }
   .legend-bar {
-    width: 58px; height: 7px; border-radius: 4px;
+    width: 54px; height: 7px; border-radius: 4px;
     background: linear-gradient(90deg, #4ade80, #22c55e, #facc15, #f97316, #ef4444, #d946ef);
   }
   .legend-bar-snow {
-    width: 42px; height: 7px; border-radius: 4px;
+    width: 38px; height: 7px; border-radius: 4px;
     background: linear-gradient(90deg, #bae6fd, #38bdf8, #3b82f6, #818cf8);
   }
 
-  /* Compact Weather Bar docked below map on Phone "Map + HUD" tab */
-  .mobile-mini-hud {
-    display: none;
+  /* Slim Full-Width Live Weather Strip docked cleanly under the map */
+  .weather-strip {
     background: var(--panel);
     border-top: 1px solid var(--border);
-    padding: 10px 12px;
+    padding: 8px 12px;
     flex-shrink: 0;
   }
-  .mini-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .mini-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .mini-temp { font-size: 1.55rem; font-weight: 800; line-height: 1; }
-  .mini-cond { font-size: 0.88rem; font-weight: 700; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mini-loc { font-size: 0.76rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mini-right { text-align: right; flex-shrink: 0; }
-  .mini-time { font-size: 1rem; font-weight: 800; }
-  .mini-job { font-size: 0.72rem; color: var(--muted); }
+  .strip-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .strip-left { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+  .strip-icon { font-size: 1.65rem; line-height: 1; flex-shrink: 0; }
+  .strip-temp { font-size: 1.45rem; font-weight: 800; line-height: 1; flex-shrink: 0; }
+  .strip-meta { min-width: 0; }
+  .strip-cond { font-size: 0.86rem; font-weight: 700; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .strip-loc { font-size: 0.74rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .strip-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .strip-clock { text-align: right; }
+  .strip-time { font-size: 0.96rem; font-weight: 800; }
+  .strip-job { font-size: 0.7rem; color: var(--muted); }
+  .sync-pill-btn {
+    border: 1px solid var(--accent);
+    background: rgba(56,189,248,0.16);
+    color: var(--accent);
+    border-radius: 10px;
+    padding: 8px 11px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .sync-pill-btn:active { transform: scale(0.95); background: var(--accent); color: #082f49; }
 
-  /* Right Panel: Weather Details & Touch Controls */
-  .side {
+  /* TAB 2 & TAB 3: Centered Native App Pages (Controls & Weather Details) */
+  .page-scroll {
+    display: none;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px;
+    background: var(--bg);
+  }
+  .page-inner {
+    max-width: 720px;
+    margin: 0 auto;
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 12px;
-    overflow-y: auto;
-    background: var(--bg);
-    min-height: 0;
   }
+
   .weather-hero {
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 14px;
-    padding: 14px;
+    padding: 16px;
   }
-  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .temp-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
-  .w-icon { font-size: 2.3rem; line-height: 1; flex-shrink: 0; }
-  .w-temp { font-size: 2.15rem; font-weight: 800; line-height: 1; }
-  .w-cond { font-size: 0.96rem; font-weight: 700; color: var(--accent); margin-top: 4px; }
-  .w-loc { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+  .w-icon { font-size: 2.5rem; line-height: 1; flex-shrink: 0; }
+  .w-temp { font-size: 2.25rem; font-weight: 800; line-height: 1; }
+  .w-cond { font-size: 1rem; font-weight: 700; color: var(--accent); margin-top: 4px; }
+  .w-loc { font-size: 0.84rem; color: var(--muted); margin-top: 2px; }
   .w-clock { text-align: right; flex-shrink: 0; }
-  .clock-big { font-size: 1.25rem; font-weight: 800; }
-  .clock-sub { font-size: 0.74rem; color: var(--muted); }
+  .clock-big { font-size: 1.3rem; font-weight: 800; }
+  .clock-sub { font-size: 0.76rem; color: var(--muted); }
 
   .metrics {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 8px;
-    margin-top: 12px;
+    margin-top: 14px;
   }
   .metric {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 8px 9px;
+    padding: 9px 10px;
   }
-  .metric-lbl { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-  .metric-val { font-size: 0.88rem; font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .metric-lbl { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .metric-val { font-size: 0.9rem; font-weight: 700; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .banner {
     display: none;
     background: rgba(245,158,11,0.14);
     border: 1px solid var(--warn);
     color: #fde68a;
-    border-radius: 10px;
-    padding: 8px 12px;
-    font-size: 0.82rem;
+    border-radius: 11px;
+    padding: 9px 12px;
+    font-size: 0.83rem;
     font-weight: 600;
   }
   .banner.ice-alert {
@@ -224,26 +264,26 @@
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 14px;
-    padding: 12px;
+    padding: 13px;
   }
   .sec-title {
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--muted);
     font-weight: 700;
-    margin-bottom: 8px;
+    margin-bottom: 9px;
   }
-  .btn-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .btn-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-  .btn-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 7px; }
+  .btn-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+  .btn-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+  .btn-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   button.tbtn {
     border: 1px solid var(--border);
     background: var(--card);
     color: var(--text);
-    border-radius: 11px;
-    padding: 11px 7px;
-    font-size: 0.82rem;
+    border-radius: 12px;
+    padding: 13px 8px;
+    font-size: 0.86rem;
     font-weight: 700;
     cursor: pointer;
     transition: transform 0.08s ease;
@@ -255,48 +295,93 @@
   button.tbtn.active-prof { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; color: var(--accent); }
   button.tbtn.warn-on { background: rgba(245,158,11,0.18); border-color: var(--warn); color: #fde68a; }
 
-  /* Mobile Bottom Tab Bar (hidden on Tablets/PC) */
-  .mobile-tabs {
-    display: none;
+  /* Floating Live Action Toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 68px;
+    transform: translateX(-50%) translateY(16px);
+    z-index: 1200;
+    background: rgba(17, 28, 48, 0.96);
+    border: 1px solid var(--accent);
+    color: var(--text);
+    border-radius: 12px;
+    padding: 10px 15px;
+    font-size: 0.84rem;
+    font-weight: 700;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    max-width: calc(100vw - 24px);
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .toast.ok { border-color: var(--ok); color: #bbf7d0; }
+  .toast.warn { border-color: var(--warn); color: #fde68a; }
+  .toast.err { border-color: var(--danger); color: #fecaca; }
+
+  /* Native Bottom Navigation Bar (All Phones & Tablets!) */
+  .bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
     background: var(--panel);
     border-top: 1px solid var(--border);
-    grid-template-columns: repeat(3, 1fr);
     flex-shrink: 0;
   }
-  .mob-tab {
+  .nav-tab {
     background: none;
     border: none;
     color: var(--muted);
-    padding: 10px 6px;
+    padding: 9px 6px;
     font-size: 0.78rem;
     font-weight: 700;
     cursor: pointer;
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     gap: 2px;
   }
-  .mob-tab.active {
+  .nav-tab.active {
     color: var(--accent);
     box-shadow: 0 -2px 0 var(--accent) inset;
     background: rgba(56,189,248,0.08);
   }
 
-  /* Smartphone Responsive Layout (<= 760px): Native App Tabs! */
-  @media (max-width: 760px) {
-    .status-txt, #wakeChip, #fullChip { display: none; }
-    .main { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-    .map-wrap { flex: 1; border-right: none; }
-    .side { flex: 1; }
-    .mobile-mini-hud { display: block; }
-    .mobile-tabs { display: grid; }
-    .legend { display: none; }
+  /* Active Tab Visibility */
+  body[data-tab="map"] .map-view { display: flex; }
+  body[data-tab="map"] #pageControls,
+  body[data-tab="map"] #pageDetails { display: none; }
 
-    body[data-tab="map"] .side { display: none; }
-    body[data-tab="controls"] .map-wrap { display: none; }
-    body[data-tab="controls"] .weather-hero { display: none; }
-    body[data-tab="details"] .map-wrap { display: none; }
-    body[data-tab="details"] .ctrl-card { display: none; }
+  body[data-tab="controls"] .map-view,
+  body[data-tab="controls"] #pageDetails { display: none; }
+  body[data-tab="controls"] #pageControls { display: block; }
+
+  body[data-tab="details"] .map-view,
+  body[data-tab="details"] #pageControls { display: none; }
+  body[data-tab="details"] #pageDetails { display: block; }
+
+  /* Narrow Portrait Phones (<= 600px) */
+  @media (max-width: 600px) {
+    .status-txt, #wakeChip, #fullChip, .legend { display: none; }
+    .strip-job { display: none; }
+    .btn-grid-4 { grid-template-columns: repeat(2, 1fr); }
+  }
+
+  /* Short Landscape Phones (<= 460px height): Maximize Full-Screen GPS Map! */
+  @media (max-height: 460px) {
+    .topbar { padding: 4px 10px; }
+    .brand-title { font-size: 0.82rem; }
+    .chip { padding: 3px 7px; font-size: 0.7rem; }
+    .weather-strip { padding: 4px 10px; }
+    .strip-icon { font-size: 1.25rem; }
+    .strip-temp { font-size: 1.15rem; }
+    .strip-cond { font-size: 0.78rem; }
+    .strip-loc, .strip-job { display: none; }
+    .sync-pill-btn { padding: 5px 9px; font-size: 0.72rem; }
+    .nav-tab { flex-direction: row; gap: 6px; padding: 6px 4px; font-size: 0.74rem; }
+    .toast { bottom: 44px; padding: 7px 12px; font-size: 0.78rem; }
   }
 
   .truck-marker-arrow {
@@ -310,6 +395,7 @@
 </head>
 <body data-tab="map">
 <div class="shell">
+  <!-- Slim Top Bar -->
   <div class="topbar">
     <div class="brand">
       <div id="connDot" class="dot"></div>
@@ -325,124 +411,154 @@
   </div>
 
   <div class="main">
-    <div class="map-wrap">
-      <div id="radarMap"></div>
-      <div class="map-overlay-top">
-        <div id="radarLabel" class="map-pill">📡 NOAA Radar • Live</div>
-        <div id="gpsPill" class="map-pill">Waiting for ATS GPS...</div>
-      </div>
-      <div class="map-controls">
-        <div class="map-btn-group">
-          <button id="followBtn" class="map-btn active" onclick="toggleFollow()">📍 Follow</button>
-          <button id="styleBtn" class="map-btn" onclick="cycleMapStyle()">🌙 Night GPS</button>
-          <button id="radarBtn" class="map-btn active" onclick="toggleRadar()">🌧️ Radar</button>
-          <button id="opacBtn" class="map-btn" onclick="cycleRadarOpacity()">45%</button>
-          <button id="animBtn" class="map-btn active" onclick="toggleAnim()">⏸</button>
+    <!-- TAB 1: 100% Full-Screen GPS + Transparent Weather Radar -->
+    <div class="map-view">
+      <div class="map-stage">
+        <div id="radarMap"></div>
+        <div class="map-overlay-top">
+          <div id="radarLabel" class="map-pill">📡 Rain/Snow Radar • Live</div>
+          <div id="gpsPill" class="map-pill">Waiting for ATS GPS...</div>
         </div>
-        <div class="legend">
-          <span>❄️ Snow</span>
-          <div class="legend-bar-snow"></div>
-          <span style="margin-left:4px;">🌧️ Light→Heavy</span>
-          <div class="legend-bar"></div>
+        <div class="map-controls">
+          <div class="map-btn-group">
+            <button id="followBtn" class="map-btn active" onclick="toggleFollow()">📍 Follow</button>
+            <button id="styleBtn" class="map-btn" onclick="cycleMapStyle()">🌙 Night GPS</button>
+            <button id="radarBtn" class="map-btn active" onclick="toggleRadar()">🌧️ Radar</button>
+            <button id="opacBtn" class="map-btn" onclick="cycleRadarOpacity()">45%</button>
+            <button id="animBtn" class="map-btn active" onclick="toggleAnim()">⏸</button>
+          </div>
+          <div class="legend">
+            <span>❄️ Snow</span>
+            <div class="legend-bar-snow"></div>
+            <span style="margin-left:4px;">🌧️ Light→Heavy</span>
+            <div class="legend-bar"></div>
+          </div>
         </div>
       </div>
 
-      <!-- Compact Live Weather HUD Bar shown under the GPS map on Smartphones -->
-      <div class="mobile-mini-hud">
-        <div class="mini-row">
-          <div class="mini-left">
-            <div id="mIcon" style="font-size:1.7rem;">🌤️</div>
-            <div id="mTemp" class="mini-temp">--°F</div>
-            <div style="min-width:0;">
-              <div id="mCond" class="mini-cond">Waiting for ATS...</div>
-              <div id="mLoc" class="mini-loc">Launch ATS to track truck GPS</div>
+      <!-- Full-Width Compact Live Weather HUD Strip -->
+      <div class="weather-strip">
+        <div class="strip-row">
+          <div class="strip-left">
+            <div id="mIcon" class="strip-icon">🌤️</div>
+            <div id="mTemp" class="strip-temp">--°F</div>
+            <div class="strip-meta">
+              <div id="mCond" class="strip-cond">Waiting for ATS...</div>
+              <div id="mLoc" class="strip-loc">Launch ATS to track truck GPS</div>
             </div>
           </div>
-          <div class="mini-right">
-            <div id="mTime" class="mini-time">--:--</div>
-            <div id="mMiniJob" class="mini-job">--</div>
+          <div class="strip-right">
+            <div class="strip-clock">
+              <div id="mTime" class="strip-time">--:--</div>
+              <div id="mMiniJob" class="strip-job">--</div>
+            </div>
+            <button class="sync-pill-btn" onclick="postAction('/api/force-weather')" title="Sync live weather to ATS now">🔄 Sync</button>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="side">
-      <div class="weather-hero">
-        <div class="hero-top">
-          <div class="temp-row">
-            <div id="wIcon" class="w-icon">🌤️</div>
-            <div style="min-width:0;">
-              <div id="wTemp" class="w-temp">--°F</div>
-              <div id="wCond" class="w-cond">Waiting for ATS...</div>
-              <div id="wLoc" class="w-loc">Start ATS to track live NOAA stations</div>
+    <!-- TAB 2: Full-Width Touch Controls Page -->
+    <div id="pageControls" class="page-scroll">
+      <div class="page-inner">
+        <div id="ctrlLiveWarn" class="banner" style="display:none;">
+          ⚠️ Live ATS Control is currently OFF — tap "Live Control" below to let this device sync weather to ATS!
+        </div>
+        <div id="ctrlQueuedBanner" class="banner"></div>
+
+        <div class="ctrl-card">
+          <div class="sec-title">Quick Sync Actions</div>
+          <div class="btn-grid-2" style="margin-bottom:9px;">
+            <button class="tbtn primary" onclick="postAction('/api/force-weather')">🔄 Sync Live Weather</button>
+            <button class="tbtn" onclick="syncTimeConfirm()">🕒 Sync Time (Parked)</button>
+          </div>
+          <div class="btn-grid-2">
+            <button id="btnLive" class="tbtn" onclick="toggleSetting('liveKeys')">Live Control: OFF</button>
+            <button id="btnWheel" class="tbtn" onclick="toggleSetting('wheelSafeStoppedOnly')">Wheel-Safe: ON</button>
+            <button id="btnPcHud" class="tbtn" onclick="toggleSetting('hidePcHud')">PC Screen HUD: Shown</button>
+            <button id="btnSlippery" class="tbtn" onclick="toggleSetting('slipperySnowHandling')">Snow/Ice Grip: ON</button>
+          </div>
+        </div>
+
+        <div class="ctrl-card">
+          <div class="sec-title">Test Weather Profile (Instant When Stopped)</div>
+          <div class="btn-grid-3">
+            <button id="prof_clear" class="tbtn" onclick="testProfile('clear')">☀️ Clear</button>
+            <button id="prof_cloudy" class="tbtn" onclick="testProfile('cloudy')">⛅ Cloudy</button>
+            <button id="prof_overcast" class="tbtn" onclick="testProfile('overcast')">☁️ Overcast</button>
+          </div>
+          <div class="btn-grid-4">
+            <button id="prof_fog" class="tbtn" onclick="testProfile('fog')">🌫️ Fog</button>
+            <button id="prof_rain" class="tbtn" onclick="testProfile('rain')">🌧️ Rain</button>
+            <button id="prof_snow" class="tbtn" onclick="testProfile('snow')">❄️ Snow</button>
+            <button id="prof_storm" class="tbtn" onclick="testProfile('storm')">⛈️ Storm</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: Rich Weather & Truck Telemetry Details Page -->
+    <div id="pageDetails" class="page-scroll">
+      <div class="page-inner">
+        <div class="weather-hero">
+          <div class="hero-top">
+            <div class="temp-row">
+              <div id="wIcon" class="w-icon">🌤️</div>
+              <div style="min-width:0;">
+                <div id="wTemp" class="w-temp">--°F</div>
+                <div id="wCond" class="w-cond">Waiting for ATS...</div>
+                <div id="wLoc" class="w-loc">Start ATS to track live NOAA stations</div>
+              </div>
+            </div>
+            <div class="w-clock">
+              <div id="wTime" class="clock-big">--:--</div>
+              <div id="wTz" class="clock-sub">Local Time</div>
             </div>
           </div>
-          <div class="w-clock">
-            <div id="wTime" class="clock-big">--:--</div>
-            <div id="wTz" class="clock-sub">Local Time</div>
+          <div class="metrics">
+            <div class="metric">
+              <div class="metric-lbl">Wind / Clouds</div>
+              <div id="mWind" class="metric-val">--</div>
+            </div>
+            <div class="metric">
+              <div class="metric-lbl">Job Status</div>
+              <div id="mJob" class="metric-val">--</div>
+            </div>
+            <div class="metric">
+              <div class="metric-lbl">ATS Clock</div>
+              <div id="mAtsClock" class="metric-val">--</div>
+            </div>
           </div>
         </div>
-        <div class="metrics">
-          <div class="metric">
-            <div class="metric-lbl">Wind / Clouds</div>
-            <div id="mWind" class="metric-val">--</div>
-          </div>
-          <div class="metric">
-            <div class="metric-lbl">Job Status</div>
-            <div id="mJob" class="metric-val">--</div>
-          </div>
-          <div class="metric">
-            <div class="metric-lbl">ATS Clock</div>
-            <div id="mAtsClock" class="metric-val">--</div>
-          </div>
-        </div>
-      </div>
 
-      <div id="iceBanner" class="banner ice-alert">
-        ❄️ Slippery Snow &amp; Ice Handling Active — longer braking distance &amp; reduced stability
-      </div>
-      <div id="queuedBanner" class="banner"></div>
+        <div id="iceBanner" class="banner ice-alert">
+          ❄️ Slippery Snow &amp; Ice Handling Active — longer braking distance &amp; reduced stability
+        </div>
+        <div id="queuedBanner" class="banner"></div>
 
-      <div class="ctrl-card">
-        <div class="sec-title">Quick Actions &amp; Toggles</div>
-        <div class="btn-grid-2" style="margin-bottom:8px;">
-          <button class="tbtn primary" onclick="postAction('/api/force-weather')">🔄 Sync Live Weather</button>
-          <button class="tbtn" onclick="syncTimeConfirm()">🕒 Sync Time (Parked)</button>
-        </div>
-        <div class="btn-grid-2">
-          <button id="btnLive" class="tbtn" onclick="toggleSetting('liveKeys')">Live Control: OFF</button>
-          <button id="btnWheel" class="tbtn" onclick="toggleSetting('wheelSafeStoppedOnly')">Wheel-Safe: ON</button>
-          <button id="btnPcHud" class="tbtn" onclick="toggleSetting('hidePcHud')">PC Screen HUD: Shown</button>
-          <button id="btnSlippery" class="tbtn" onclick="toggleSetting('slipperySnowHandling')">Snow/Ice Grip: ON</button>
-        </div>
-      </div>
-
-      <div class="ctrl-card">
-        <div class="sec-title">Test Weather Profile (Instant When Stopped)</div>
-        <div class="btn-grid-3">
-          <button id="prof_clear" class="tbtn" onclick="testProfile('clear')">☀️ Clear</button>
-          <button id="prof_cloudy" class="tbtn" onclick="testProfile('cloudy')">⛅ Cloudy</button>
-          <button id="prof_overcast" class="tbtn" onclick="testProfile('overcast')">☁️ Overcast</button>
-        </div>
-        <div class="btn-grid-4">
-          <button id="prof_fog" class="tbtn" onclick="testProfile('fog')">🌫️ Fog</button>
-          <button id="prof_rain" class="tbtn" onclick="testProfile('rain')">🌧️ Rain</button>
-          <button id="prof_snow" class="tbtn" onclick="testProfile('snow')">❄️ Snow</button>
-          <button id="prof_storm" class="tbtn" onclick="testProfile('storm')">⛈️ Storm</button>
+        <div class="ctrl-card">
+          <div class="sec-title">Quick Sync</div>
+          <div class="btn-grid-2">
+            <button class="tbtn primary" onclick="postAction('/api/force-weather')">🔄 Sync Live Weather</button>
+            <button class="tbtn" onclick="syncTimeConfirm()">🕒 Sync Time (Parked)</button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Smartphone Bottom Tab Navigation -->
-  <div class="mobile-tabs">
-    <button id="tab_map" class="mob-tab active" onclick="setMobileTab('map')">
-      <span>🗺️</span><span>Map + HUD</span>
+  <!-- Live Action Feedback Toast -->
+  <div id="actionToast" class="toast"></div>
+
+  <!-- Native Bottom Navigation Bar (Phones & Tablets) -->
+  <div class="bottom-nav">
+    <button id="tab_map" class="nav-tab active" onclick="setActiveTab('map')">
+      <span>🗺️</span><span>GPS Radar</span>
     </button>
-    <button id="tab_controls" class="mob-tab" onclick="setMobileTab('controls')">
+    <button id="tab_controls" class="nav-tab" onclick="setActiveTab('controls')">
       <span>🎛️</span><span>Controls</span>
     </button>
-    <button id="tab_details" class="mob-tab" onclick="setMobileTab('details')">
+    <button id="tab_details" class="nav-tab" onclick="setActiveTab('details')">
       <span>📊</span><span>Weather</span>
     </button>
   </div>
@@ -461,25 +577,24 @@ let radarLayers = [];
 let radarIdx = 3;
 let wakeLock = null;
 let hasCenteredOnce = false;
+let lastSeenActionSeq = -1;
+let toastTimer = null;
 
 // Map styles (100% free, zero API keys required!):
-//   - Night GPS: OpenStreetMap roads/highways with crisp dark navigator filter
-//   - Day GPS: Standard OpenStreetMap US interstates, shields & cities
-//   - Satellite: Esri World Imagery + road/city label overlay
 const MAP_STYLES = [
   {
     id: 'night',
     label: '🌙 Night GPS',
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     className: 'night-gps-tiles',
-    attr: '&copy; OpenStreetMap contributors | NOAA NEXRAD'
+    attr: '&copy; OpenStreetMap contributors | Radar'
   },
   {
     id: 'day',
     label: '🗺️ Day GPS',
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     className: '',
-    attr: '&copy; OpenStreetMap contributors | NOAA NEXRAD'
+    attr: '&copy; OpenStreetMap contributors | Radar'
   },
   {
     id: 'sat',
@@ -487,7 +602,7 @@ const MAP_STYLES = [
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     overlayUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
     className: '',
-    attr: '&copy; Esri | NOAA NEXRAD'
+    attr: '&copy; Esri | Radar'
   }
 ];
 let styleIdx = 0;
@@ -505,7 +620,36 @@ const IEM_FALLBACK_FRAMES = [
   { url: 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png',      label: 'Live' }
 ];
 let activeRadarFrames = [];
-let radarSourceTag = 'Radar';
+let radarSourceTag = 'Rain/Snow Radar';
+
+function showToast(msg, kind) {
+  if (!msg) return;
+  const el = document.getElementById('actionToast');
+  el.textContent = msg;
+  el.className = 'toast show' + (kind ? ' ' + kind : '');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.classList.remove('show');
+  }, 4200);
+}
+
+function toastKindForState(st) {
+  if (st === 'applied') return 'ok';
+  if (st === 'queued' || st === 'dry_run' || st === 'busy') return 'warn';
+  if (st === 'error') return 'err';
+  return '';
+}
+
+function setActiveTab(tab) {
+  document.body.setAttribute('data-tab', tab);
+  for (const t of ['map', 'controls', 'details']) {
+    const el = document.getElementById('tab_' + t);
+    if (el) el.classList.toggle('active', t === tab);
+  }
+  if (tab === 'map' && map) {
+    setTimeout(() => map.invalidateSize(), 60);
+  }
+}
 
 function clearRadarLayers() {
   for (const l of radarLayers) {
@@ -526,7 +670,7 @@ async function loadLiveRadarFrames() {
       const data = await res.json();
       const host = data.host || 'https://tilecache.rainviewer.com';
       const past = (data.radar && data.radar.past) ? data.radar.past : [];
-      const recent = past.slice(-5); // Last ~40-50 minutes of crisp animated frames
+      const recent = past.slice(-5);
       const nowSec = Math.floor(Date.now() / 1000);
       for (let i = 0; i < recent.length; i++) {
         const f = recent[i];
@@ -554,7 +698,7 @@ async function loadLiveRadarFrames() {
   for (let i = 0; i < frames.length; i++) {
     const layer = L.tileLayer(frames[i].url, {
       opacity: (radarOn && i === radarIdx) ? RADAR_OPACITIES[opacIdx] : 0,
-      maxNativeZoom: 7, // RainViewer free public radar native max zoom is 7; Leaflet scales smoothly up to zoom 16!
+      maxNativeZoom: 7,
       maxZoom: 16,
       zIndex: 20 + i,
       className: 'radar-tiles'
@@ -562,17 +706,6 @@ async function loadLiveRadarFrames() {
     radarLayers.push(layer);
   }
   applyRadarFrame();
-}
-
-function setMobileTab(tab) {
-  document.body.setAttribute('data-tab', tab);
-  for (const t of ['map', 'controls', 'details']) {
-    const el = document.getElementById('tab_' + t);
-    if (el) el.classList.toggle('active', t === tab);
-  }
-  if (tab === 'map' && map) {
-    setTimeout(() => map.invalidateSize(), 60);
-  }
 }
 
 function applyBaseMapStyle() {
@@ -617,8 +750,6 @@ function initMap() {
   });
 
   applyBaseMapStyle();
-
-  // Load smoothed Snow-vs-Rain radar frames (RainViewer smooth=1,snow=1 with NOAA IEM fallback)
   loadLiveRadarFrames();
 
   map.on('dragstart', () => {
@@ -626,6 +757,10 @@ function initMap() {
       followTruck = false;
       updateMapButtons();
     }
+  });
+
+  window.addEventListener('resize', () => {
+    if (map) setTimeout(() => map.invalidateSize(), 100);
   });
 
   setInterval(() => {
@@ -638,7 +773,6 @@ function initMap() {
     applyRadarFrame();
   }, 1150);
 
-  // Refresh live radar imagery every 5 minutes
   setInterval(() => {
     loadLiveRadarFrames();
   }, 300000);
@@ -729,31 +863,61 @@ async function postJSON(url, body) {
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(body || {})
   });
+  if (res.status === 403) {
+    showToast('Session expired — re-scan QR code in ATS Live Weather', 'err');
+    return { ok: false, state: 'error' };
+  }
   return res.json();
 }
 
 async function postAction(url) {
-  await postJSON(url, {});
+  try {
+    const res = await postJSON(url, {});
+    if (res && res.message) {
+      showToast(res.message, toastKindForState(res.state));
+    }
+  } catch (e) {
+    showToast('Could not reach PC — check connection', 'err');
+  }
   refresh();
 }
 
 async function syncTimeConfirm() {
   if (state && state.truckMoving) {
-    alert('Park safely off the road first! Time sync will queue until stopped.');
+    showToast('Park off the road first — time sync will queue until stopped!', 'warn');
   }
   await postAction('/api/force-time');
 }
 
 async function toggleSetting(key) {
   if (!state) return;
+  const nextVal = !state.settings[key];
   const body = {};
-  body[key] = !state.settings[key];
-  await postJSON('/api/settings', body);
+  body[key] = nextVal;
+  try {
+    await postJSON('/api/settings', body);
+    const labels = {
+      liveKeys: nextVal ? '✅ Live Control turned ON' : '⏸️ Live Control turned OFF',
+      wheelSafeStoppedOnly: nextVal ? '🛞 Wheel-Safe ON (stopped only)' : '🛞 Wheel-Safe OFF',
+      hidePcHud: nextVal ? '🖥️ PC Screen HUD Hidden' : '🖥️ PC Screen HUD Shown',
+      slipperySnowHandling: nextVal ? '❄️ Snow/Ice Grip Handling ON' : '❄️ Snow/Ice Grip Handling OFF'
+    };
+    showToast(labels[key] || 'Setting updated', nextVal ? 'ok' : '');
+  } catch (e) {
+    showToast('Could not update setting — check connection', 'err');
+  }
   refresh();
 }
 
 async function testProfile(cat) {
-  await postJSON('/api/test-profile', { category: cat });
+  try {
+    const res = await postJSON('/api/test-profile', { category: cat });
+    if (res && res.message) {
+      showToast(res.message, toastKindForState(res.state));
+    }
+  } catch (e) {
+    showToast('Could not reach PC — check connection', 'err');
+  }
   refresh();
 }
 
@@ -805,6 +969,18 @@ async function refresh() {
     const st = await res.json();
     state = st;
 
+    // Show toast when an async PC sync finishes applying or queues!
+    if (st.lastAction && typeof st.lastAction.seq === 'number') {
+      if (lastSeenActionSeq === -1) {
+        lastSeenActionSeq = st.lastAction.seq;
+      } else if (st.lastAction.seq > lastSeenActionSeq) {
+        lastSeenActionSeq = st.lastAction.seq;
+        if (st.lastAction.message) {
+          showToast(st.lastAction.message, toastKindForState(st.lastAction.state));
+        }
+      }
+    }
+
     const dot = document.getElementById('connDot');
     const cs = document.getElementById('connStatus');
     dot.className = 'dot';
@@ -825,16 +1001,15 @@ async function refresh() {
     const icy = !!st.settings.icyHandlingActive;
     document.getElementById('iceChip').style.display = icy ? 'inline-block' : 'none';
     document.getElementById('iceBanner').style.display = icy ? 'block' : 'none';
+    document.getElementById('ctrlLiveWarn').style.display = st.settings.liveKeys ? 'none' : 'block';
 
-    const qb = document.getElementById('queuedBanner');
-    if (st.pendingAutoReason) {
-      qb.textContent = '⏳ ' + st.pendingAutoReason;
-      qb.style.display = 'block';
-    } else if (st.pendingManual) {
-      qb.textContent = '⏳ Queued: ' + st.pendingManual;
-      qb.style.display = 'block';
-    } else {
-      qb.style.display = 'none';
+    const qText = st.pendingAutoReason
+      ? '⏳ ' + st.pendingAutoReason
+      : (st.pendingManual ? '⏳ Queued: ' + st.pendingManual : '');
+    for (const qId of ['queuedBanner', 'ctrlQueuedBanner']) {
+      const qb = document.getElementById(qId);
+      qb.textContent = qText;
+      qb.style.display = qText ? 'block' : 'none';
     }
 
     let activeCat = '';
@@ -856,7 +1031,7 @@ async function refresh() {
       document.getElementById('wTz').textContent = w.timezoneName || 'Local Time';
       document.getElementById('mWind').textContent = `${Math.round(w.windSpeedMph)} mph • ${Math.round(w.cloudCoverPct)}%`;
 
-      // Mirror into compact mobile mini-HUD
+      // Mirror into full-width bottom live weather strip
       document.getElementById('mIcon').textContent = w.icon || '🌤️';
       document.getElementById('mTemp').textContent = tempTxt;
       document.getElementById('mCond').textContent = condTxt;

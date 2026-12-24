@@ -481,3 +481,47 @@ func TestSecureTunnelTokenGuardAndHTTPSQR(t *testing.T) {
 		t.Fatalf("expected valid QR SVG for %d-char tunnel URL, got err=%v", len(pairURL), err)
 	}
 }
+
+func TestFastTravelGraceAndActionFeedback(t *testing.T) {
+	// 1. Shortened exec command eliminates hazardous cab keys (t=trailer, l=lights, w=throttle, s=brake, a=steer, _=shift)
+	if atsExecConsoleCommand != "exec /home/0.cfg" {
+		t.Fatalf("unexpected exec console command: %q", atsExecConsoleCommand)
+	}
+	for _, ch := range []string{"t", "l", "w", "s", "a", "_"} {
+		if strings.Contains(atsExecConsoleCommand, ch) {
+			t.Fatalf("exec command %q should not contain hazardous cab key %q", atsExecConsoleCommand, ch)
+		}
+	}
+
+	// 2. Fast travel (>= 200 m/s teleport) triggers 12-second scene-load grace period
+	app := newAppState(false, true)
+	app.settings.LiveKeys = true
+	t0 := time.Date(2026, 12, 23, 21, 0, 0, 0, time.UTC)
+	app.updateMotionLocked(TelemetryFrame{Connected: true, Paused: false, X: 0, Z: 0}, false, t0)
+	app.updateMotionLocked(TelemetryFrame{Connected: true, Paused: false, X: 50000, Z: 25000}, false, t0.Add(1*time.Second))
+
+	if app.fastTraveledAt.IsZero() {
+		t.Fatal("expected fastTraveledAt to be set on fast travel teleport")
+	}
+	if !app.inSceneLoadGraceLocked(false, t0.Add(6*time.Second)) {
+		t.Fatal("expected scene-load grace to stay active 6s after fast travel")
+	}
+	if app.inSceneLoadGraceLocked(false, t0.Add(14*time.Second)) {
+		t.Fatal("expected scene-load grace to expire 14s after fast travel")
+	}
+
+	// 3. TriggerForceWeather returns immediate clear ActionResult without blocking
+	app.settings.LiveKeys = false
+	res := app.TriggerForceWeather()
+	if res.OK || res.State != "dry_run" || !strings.Contains(res.Message, "Live Control is OFF") {
+		t.Fatalf("unexpected dry_run action result: %+v", res)
+	}
+
+	app.settings.LiveKeys = true
+	app.telemetry = TelemetryFrame{Connected: true, Paused: true}
+	app.weather = OfflineSampleWeather(40.19, -92.58, app.settings.WeatherProfiles)
+	res = app.TriggerForceWeather()
+	if !res.OK || res.State != "queued" || len(app.pendingManual) == 0 {
+		t.Fatalf("expected paused TriggerForceWeather to queue immediately, got %+v", res)
+	}
+}

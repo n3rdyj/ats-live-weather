@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const atsExecScriptFilename = "ats_lw.cfg"
+const atsExecScriptFilename = "0.cfg"
 const atsExecConsoleCommand = "exec /home/" + atsExecScriptFilename
 
 // BuildATSExecScript formats a batch of ATS console commands with a clean [ATSLiveWeather]

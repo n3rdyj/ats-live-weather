@@ -61,12 +61,19 @@ type AppSettings struct {
 	WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
 }
 
+type ActionResult struct {
+	OK      bool   `json:"ok"`
+	State   string `json:"state"` // syncing | applied | queued | dry_run | busy | error
+	Message string `json:"message"`
+}
+
 type AppState struct {
 	mu                   sync.Mutex
 	settings             AppSettings
 	telemetry            TelemetryFrame
 	connectedAt          time.Time
 	unpausedAt           time.Time
+	fastTraveledAt       time.Time
 	lat                  float64
 	lon                  float64
 	prevCoordX           float64
@@ -89,6 +96,11 @@ type AppState struct {
 	pendingManual        []string
 	pendingManualSummary string
 	pendingAutoReason    string
+	syncInFlight         bool
+	manualSyncRunning    bool
+	lastActionSeq        uint64
+	lastActionState      string
+	lastActionMsg        string
 	updateInfo           UpdateInfo
 	popupShownTag        string
 	cachedSetup          SetupStatus
@@ -215,6 +227,25 @@ func (s *AppState) invalidateSetupCacheLocked() {
 	s.cachedSetupAt = time.Time{}
 }
 
+func (s *AppState) setActionStatusLocked(state, msg string) {
+	s.lastActionSeq++
+	s.lastActionState = state
+	s.lastActionMsg = msg
+}
+
+func (s *AppState) inSceneLoadGraceLocked(demoMode bool, now time.Time) bool {
+	if !s.settings.LiveKeys || demoMode {
+		return false
+	}
+	if !s.unpausedAt.IsZero() && now.Sub(s.unpausedAt) < 6*time.Second {
+		return true
+	}
+	if !s.fastTraveledAt.IsZero() && now.Sub(s.fastTraveledAt) < 12*time.Second {
+		return true
+	}
+	return false
+}
+
 func (s *AppState) dispatchBatch(summary string, cmds []string, autoFocus bool) bool {
 	if len(cmds) == 0 {
 		return false
@@ -224,11 +255,16 @@ func (s *AppState) dispatchBatch(summary string, cmds []string, autoFocus bool) 
 		s.addLog("[Dry-Run] Would exec: " + joined)
 		return true
 	}
+	if s.syncInFlight {
+		return false
+	}
 
+	s.syncInFlight = true
 	heavyDelay := s.settings.HeavyTextureDelay
 	s.mu.Unlock()
 	err := SendATSConsoleBatch(summary, cmds, autoFocus, heavyDelay)
 	s.mu.Lock()
+	s.syncInFlight = false
 
 	if err != nil {
 		if autoFocus || time.Since(s.lastWarnAt) >= 15*time.Second {
@@ -237,7 +273,7 @@ func (s *AppState) dispatchBatch(summary string, cmds []string, autoFocus bool) 
 		}
 		return false
 	}
-	s.addLog("Applied via exec /home/ats_lw.cfg: " + joined)
+	s.addLog("Applied via " + atsExecConsoleCommand + ": " + joined)
 	return true
 }
 
@@ -263,18 +299,26 @@ func (s *AppState) updateMotionLocked(frame TelemetryFrame, demoMode bool, now t
 			dz := frame.Z - s.prevCoordZ
 			distMeters := math.Hypot(dx, dz)
 			mps := distMeters / dt
-			// Ignore huge teleports (fast travel / garage jump > 200 m/s)
-			if mps < 200.0 {
-				s.truckSpeedMph = mps * 2.23694
-				s.truckMoving = s.truckSpeedMph >= 1.2
-				// Update live compass heading (ATS +X = East, -Z = North) when actually moving.
-				if distMeters >= 1.5 {
-					hdg := math.Atan2(dx, -dz) * 180.0 / math.Pi
-					if hdg < 0 {
-						hdg += 360.0
-					}
-					s.truckHeadingDeg = hdg
+			// Detect fast travel / garage jump (>= 200 m/s): hold console commands for 12s
+			// while ATS finishes loading the new city, PNG textures, and plugin cover fades.
+			if mps >= 200.0 {
+				s.fastTraveledAt = now
+				s.truckSpeedMph = 0
+				s.truckMoving = false
+				s.prevCoordX = frame.X
+				s.prevCoordZ = frame.Z
+				s.prevCoordAt = now
+				return
+			}
+			s.truckSpeedMph = mps * 2.23694
+			s.truckMoving = s.truckSpeedMph >= 1.2
+			// Update live compass heading (ATS +X = East, -Z = North) when actually moving.
+			if distMeters >= 1.5 {
+				hdg := math.Atan2(dx, -dz) * 180.0 / math.Pi
+				if hdg < 0 {
+					hdg += 360.0
 				}
+				s.truckHeadingDeg = hdg
 			}
 			s.prevCoordX = frame.X
 			s.prevCoordZ = frame.Z
@@ -314,21 +358,6 @@ func (s *AppState) tick() bool {
 	now := time.Now()
 	s.updateMotionLocked(frame, demoMode, now)
 
-	// Flush manually queued Test/Sync commands once ATS is focused, unpaused, and safely stopped (when Wheel-Safe is ON).
-	if len(s.pendingManual) > 0 && (!s.settings.LiveKeys || (IsATSFocused() && !frame.Paused)) {
-		if s.settings.LiveKeys && wheelSafe && s.truckMoving {
-			s.pendingAutoReason = "Queued: will apply safely when truck stops"
-		} else {
-			queued := append([]string(nil), s.pendingManual...)
-			summary := s.pendingManualSummary
-			if s.dispatchBatch(summary, queued, false) {
-				s.pendingManual = nil
-				s.pendingManualSummary = ""
-				s.pendingAutoReason = ""
-			}
-		}
-	}
-
 	wasConnected := s.telemetry.Connected
 	wasPaused := s.telemetry.Paused
 	wasOnJob := s.telemetry.OnJob
@@ -340,6 +369,7 @@ func (s *AppState) tick() bool {
 			s.controller.ResetSession()
 			s.pendingAutoReason = ""
 			s.unpausedAt = time.Time{}
+			s.fastTraveledAt = time.Time{}
 		}
 		return false
 	}
@@ -372,12 +402,42 @@ func (s *AppState) tick() bool {
 		s.unpausedAt = now
 	}
 
+	inGrace := s.inSceneLoadGraceLocked(demoMode, now)
+
+	// Flush manually queued Test/Sync commands ONLY after unpause/fast-travel grace ends,
+	// ATS is focused & unpaused, no other sync is active, and truck is safely stopped.
+	if len(s.pendingManual) > 0 && !s.syncInFlight && !s.manualSyncRunning && (!s.settings.LiveKeys || (IsATSFocused() && !frame.Paused)) {
+		if inGrace {
+			s.pendingAutoReason = "Waiting for ATS scene load to settle..."
+		} else if s.settings.LiveKeys && wheelSafe && s.truckMoving {
+			s.pendingAutoReason = "Queued: will apply safely when truck stops"
+		} else {
+			queued := append([]string(nil), s.pendingManual...)
+			summary := s.pendingManualSummary
+			if s.dispatchBatch(summary, queued, false) {
+				s.pendingManual = nil
+				s.pendingManualSummary = ""
+				s.pendingAutoReason = ""
+				s.setActionStatusLocked("applied", "Applied queued sync: "+summary)
+			}
+		}
+	}
+
 	lat, lon := ATSToLatLon(frame.X, frame.Z)
 	s.lat, s.lon = lat, lon
 
 	// Small-city localized patch detection: re-check every ~7.5 real miles (12 km) or 3 minutes,
-	// with a 30-second rate-limit floor on fast interstates so NOAA NWS is never spammed.
-	moved := !s.hasLastPos || (HaversineKm(s.lastLat, s.lastLon, lat, lon) >= 12.0 && now.Sub(s.lastFetchAt) >= 30*time.Second)
+	// with a 30-second rate-limit floor on fast interstates — EXCEPT immediate fetch on fast travel (>= 40 km)!
+	distKm := 0.0
+	if s.hasLastPos {
+		distKm = HaversineKm(s.lastLat, s.lastLon, lat, lon)
+	}
+	teleported := s.hasLastPos && distKm >= 40.0
+	if teleported && s.fastTraveledAt.IsZero() {
+		s.fastTraveledAt = now
+		inGrace = s.inSceneLoadGraceLocked(demoMode, now)
+	}
+	moved := !s.hasLastPos || teleported || (distKm >= 12.0 && now.Sub(s.lastFetchAt) >= 30*time.Second)
 	expired := now.Sub(s.lastFetchAt) >= 3*time.Minute
 
 	if moved || expired || s.weather == nil {
@@ -459,10 +519,10 @@ func (s *AppState) tick() bool {
 		}
 
 		if len(batch) > 0 {
-			// Cab load-in / unpause grace period: wait 6 seconds AFTER ATS actually unpauses
-			// into the live cab (Main Menu / loading screen / Map -> Drive) so DirectInput,
-			// plugins (like TMRealWalk cover fade), and skyboxes are 100% awake before our first ` keypress.
-			if s.settings.LiveKeys && !demoMode && !s.unpausedAt.IsZero() && now.Sub(s.unpausedAt) < 6*time.Second {
+			// Cab load-in / unpause / fast-travel grace period: wait 6s after unpausing and 12s after
+			// fast travel so DirectInput, PNG skyboxes, and plugins (TMRealWalk) finish loading before `.
+			if s.inSceneLoadGraceLocked(demoMode, now) {
+				s.pendingAutoReason = fmt.Sprintf("Waiting for ATS scene load (%s ready)...", s.weather.ProfileLabel)
 				return true
 			}
 			// Wheel-Safe protection: NEVER pop the console while driving!
@@ -471,6 +531,9 @@ func (s *AppState) tick() bool {
 					"Live update ready (%s) — waiting until truck stops so wheel input isn't interrupted",
 					s.weather.ProfileLabel,
 				)
+				return true
+			}
+			if s.syncInFlight || s.manualSyncRunning {
 				return true
 			}
 			s.pendingAutoReason = ""
@@ -508,14 +571,27 @@ func (s *AppState) tick() bool {
 	return true
 }
 
-func (s *AppState) TriggerTestProfile(category string) bool {
+func (s *AppState) TriggerTestProfile(category string) ActionResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	rule, ok := s.settings.WeatherProfiles[category]
 	if !ok {
-		return false
+		return ActionResult{OK: false, State: "error", Message: "Unknown weather profile"}
 	}
+	if !s.settings.LiveKeys {
+		msg := "Live Control is OFF — turn Live Control ON first!"
+		s.addLog("[Dry-Run] Test " + ProfileDisplayName(category) + " skipped (Live Control OFF)")
+		return ActionResult{OK: false, State: "dry_run", Message: msg}
+	}
+	if s.syncInFlight || s.manualSyncRunning {
+		return ActionResult{OK: false, State: "busy", Message: "Sync already in progress — wait a couple seconds"}
+	}
+	if !s.settings.DemoMode && !s.telemetry.Connected {
+		return ActionResult{OK: false, State: "error", Message: "ATS is not running yet — launch ATS first"}
+	}
+
+	now := time.Now()
 	cmds := s.controller.PlanWeatherCommands(
 		category,
 		rule.WeatherIndex,
@@ -524,7 +600,7 @@ func (s *AppState) TriggerTestProfile(category string) bool {
 		s.settings.LockVanillaRain,
 		true,
 		0,
-		time.Now(),
+		now,
 		true,
 	)
 	handlingCmds, targetIcy := s.controller.PlanHandlingCommands(
@@ -534,48 +610,170 @@ func (s *AppState) TriggerTestProfile(category string) bool {
 		s.settings.DryHandling,
 	)
 	cmds = append(cmds, handlingCmds...)
+	label := ProfileDisplayName(category)
 	summary := fmt.Sprintf("Manual Test: %s (Weather %d f, Skybox %d)",
-		ProfileDisplayName(category), rule.WeatherIndex, rule.SkyboxIndex)
+		label, rule.WeatherIndex, rule.SkyboxIndex)
 	s.addLog(summary)
-	if s.settings.LiveKeys && s.settings.WheelSafeStoppedOnly && s.truckMoving {
+
+	if s.settings.WheelSafeStoppedOnly && s.truckMoving {
 		s.pendingManual = cmds
 		s.pendingManualSummary = summary
 		s.pendingAutoReason = "Queued: will apply safely when truck stops"
 		s.addLog("Wheel-Safe: truck is moving — queued weather test until you stop!")
-		return true
+		return ActionResult{OK: true, State: "queued", Message: "Truck moving — queued " + label + " until stopped"}
 	}
-	if s.dispatchBatch(summary, cmds, true) {
-		s.pendingManual = nil
-		s.pendingManualSummary = ""
-		s.controller.MarkWeatherApplied(
-			category,
-			rule.WeatherIndex,
-			rule.SkyboxIndex,
-			s.settings.LockVanillaRain,
-			time.Now(),
-		)
-		if len(handlingCmds) > 0 {
-			s.controller.MarkHandlingApplied(targetIcy)
-			s.settings.IcyHandlingActive = targetIcy
-			s.saveSettings()
-		}
-	} else {
+	if !s.settings.DemoMode && s.telemetry.Paused {
 		s.pendingManual = cmds
 		s.pendingManualSummary = summary
-		s.addLog("Queued! Click back into ATS (unpaused) to apply immediately.")
+		s.pendingAutoReason = "ATS paused — will apply " + label + " when resumed"
+		return ActionResult{OK: true, State: "queued", Message: "ATS paused — will apply " + label + " on resume"}
 	}
-	return true
+	if s.inSceneLoadGraceLocked(s.settings.DemoMode, now) {
+		s.pendingManual = cmds
+		s.pendingManualSummary = summary
+		s.pendingAutoReason = "Waiting for ATS scene load to settle..."
+		return ActionResult{OK: true, State: "queued", Message: "ATS loading city — applying " + label + " in a few seconds"}
+	}
+
+	s.manualSyncRunning = true
+	lockRain := s.settings.LockVanillaRain
+	hasHandling := len(handlingCmds) > 0
+	go func() {
+		s.mu.Lock()
+		defer func() {
+			s.manualSyncRunning = false
+			s.mu.Unlock()
+		}()
+		if s.dispatchBatch(summary, cmds, true) {
+			s.pendingManual = nil
+			s.pendingManualSummary = ""
+			s.controller.MarkWeatherApplied(category, rule.WeatherIndex, rule.SkyboxIndex, lockRain, time.Now())
+			if hasHandling {
+				s.controller.MarkHandlingApplied(targetIcy)
+				s.settings.IcyHandlingActive = targetIcy
+				s.saveSettings()
+			}
+			s.setActionStatusLocked("applied", "Applied "+label+" to ATS!")
+		} else {
+			s.pendingManual = cmds
+			s.pendingManualSummary = summary
+			s.pendingAutoReason = "Queued: click ATS (unpaused) to apply " + label
+			s.setActionStatusLocked("queued", "Queued "+label+" — click ATS (unpaused) to apply")
+		}
+	}()
+	return ActionResult{OK: true, State: "syncing", Message: "Syncing " + label + " to ATS..."}
 }
 
-func (s *AppState) TriggerForceWeather() {
+func (s *AppState) TriggerForceWeather() ActionResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.weather == nil {
-		s.addLog("No weather loaded yet — connect to ATS or enable Demo Mode first.")
-		return
+	if !s.settings.LiveKeys {
+		msg := "Live Control is OFF — turn Live Control ON first!"
+		s.addLog("[Dry-Run] Manual Weather Sync skipped (Live Control OFF)")
+		return ActionResult{OK: false, State: "dry_run", Message: msg}
 	}
-	cmds := s.controller.PlanWeatherCommands(
+	if s.syncInFlight || s.manualSyncRunning {
+		return ActionResult{OK: false, State: "busy", Message: "Sync already in progress — wait a couple seconds"}
+	}
+	if !s.settings.DemoMode && !s.telemetry.Connected {
+		return ActionResult{OK: false, State: "error", Message: "ATS is not running yet — launch ATS first"}
+	}
+	if s.weather == nil && (s.settings.DemoMode || (s.lat == 0 && s.lon == 0)) {
+		s.addLog("No weather loaded yet — connect to ATS or enable Demo Mode first.")
+		return ActionResult{OK: false, State: "error", Message: "Waiting for ATS GPS weather..."}
+	}
+
+	now := time.Now()
+	if s.weather != nil && s.settings.WheelSafeStoppedOnly && s.truckMoving {
+		cmds, summary, _, _ := s.buildForceWeatherCmdsLocked(now)
+		s.pendingManual = cmds
+		s.pendingManualSummary = summary
+		s.pendingAutoReason = "Queued: will apply safely when truck stops"
+		s.addLog("Wheel-Safe: truck is moving — queued weather sync until you stop!")
+		return ActionResult{OK: true, State: "queued", Message: "Truck moving — queued weather sync until stopped"}
+	}
+	if s.weather != nil && !s.settings.DemoMode && s.telemetry.Paused {
+		cmds, summary, _, _ := s.buildForceWeatherCmdsLocked(now)
+		s.pendingManual = cmds
+		s.pendingManualSummary = summary
+		s.pendingAutoReason = "ATS paused — will apply live weather when resumed"
+		return ActionResult{OK: true, State: "queued", Message: "ATS paused — queued live weather on resume"}
+	}
+	if s.weather != nil && s.inSceneLoadGraceLocked(s.settings.DemoMode, now) {
+		cmds, summary, _, _ := s.buildForceWeatherCmdsLocked(now)
+		s.pendingManual = cmds
+		s.pendingManualSummary = summary
+		s.pendingAutoReason = "Waiting for ATS scene load to settle..."
+		return ActionResult{OK: true, State: "queued", Message: "ATS loading city — applying weather in a few seconds"}
+	}
+
+	s.manualSyncRunning = true
+	go func() {
+		s.mu.Lock()
+		defer func() {
+			s.manualSyncRunning = false
+			s.mu.Unlock()
+		}()
+
+		// Refresh live NOAA weather first if stale (>15s) or position moved (>5 km)
+		needFresh := s.weather == nil || time.Since(s.lastFetchAt) >= 15*time.Second ||
+			(s.hasLastPos && HaversineKm(s.lastLat, s.lastLon, s.lat, s.lon) >= 5.0)
+		if !s.settings.DemoMode && !s.settings.OfflineMode && needFresh && (s.lat != 0 || s.lon != 0) {
+			lat, lon := s.lat, s.lon
+			profiles := s.cloneProfilesLocked()
+			prev := s.weather
+			s.mu.Unlock()
+			rep, err := FetchLiveWeather(lat, lon, profiles, prev)
+			s.mu.Lock()
+			if err == nil && rep != nil {
+				s.weather = rep
+				s.lastFetchAt = time.Now()
+				s.lastLat, s.lastLon = lat, lon
+				s.hasLastPos = true
+			}
+		}
+		if s.weather == nil {
+			s.setActionStatusLocked("error", "Could not fetch live weather — try again")
+			return
+		}
+
+		cmds, summary, hasHandling, targetIcy := s.buildForceWeatherCmdsLocked(time.Now())
+		if s.dispatchBatch(summary, cmds, true) {
+			s.pendingManual = nil
+			s.pendingManualSummary = ""
+			s.pendingAutoReason = ""
+			s.controller.MarkWeatherApplied(
+				s.weather.Category,
+				s.weather.ATSWeatherIndex,
+				s.weather.ATSSkyboxIndex,
+				s.settings.LockVanillaRain,
+				time.Now(),
+			)
+			if hasHandling {
+				s.controller.MarkHandlingApplied(targetIcy)
+				s.settings.IcyHandlingActive = targetIcy
+				s.saveSettings()
+			}
+			s.setActionStatusLocked("applied", fmt.Sprintf("Applied %s (%.0f°F) to ATS!", s.weather.ProfileLabel, s.weather.TemperatureF))
+		} else {
+			s.pendingManual = cmds
+			s.pendingManualSummary = summary
+			s.pendingAutoReason = "Queued weather sync — click ATS (unpaused) to apply"
+			s.addLog("Queued weather sync! Click back into ATS (unpaused) to apply.")
+			s.setActionStatusLocked("queued", "Queued weather sync — will apply when ATS is ready")
+		}
+	}()
+
+	label := "live weather"
+	if s.weather != nil {
+		label = fmt.Sprintf("%s (%.0f°F)", s.weather.ProfileLabel, s.weather.TemperatureF)
+	}
+	return ActionResult{OK: true, State: "syncing", Message: "Syncing " + label + " to ATS..."}
+}
+
+func (s *AppState) buildForceWeatherCmdsLocked(now time.Time) (cmds []string, summary string, hasHandling bool, targetIcy bool) {
+	cmds = s.controller.PlanWeatherCommands(
 		s.weather.Category,
 		s.weather.ATSWeatherIndex,
 		s.weather.ATSSkyboxIndex,
@@ -583,75 +781,88 @@ func (s *AppState) TriggerForceWeather() {
 		s.settings.LockVanillaRain,
 		true,
 		0,
-		time.Now(),
+		now,
 		true,
 	)
 	icyNow := IsIcyWeather(s.weather.Category, s.weather.TemperatureF)
-	handlingCmds, targetIcy := s.controller.PlanHandlingCommands(
+	handlingCmds, tgt := s.controller.PlanHandlingCommands(
 		s.settings.SlipperySnowHandling,
 		icyNow,
 		s.settings.IcyHandlingActive,
 		s.settings.DryHandling,
 	)
 	cmds = append(cmds, handlingCmds...)
-	summary := fmt.Sprintf("Manual Weather Sync: %s (%.0fF)",
-		s.weather.ProfileLabel, s.weather.TemperatureF)
-	if s.settings.LiveKeys && s.settings.WheelSafeStoppedOnly && s.truckMoving {
-		s.pendingManual = cmds
-		s.pendingManualSummary = summary
-		s.pendingAutoReason = "Queued: will apply safely when truck stops"
-		s.addLog("Wheel-Safe: truck is moving — queued weather sync until you stop!")
-		return
-	}
-	if s.dispatchBatch(summary, cmds, true) {
-		s.pendingManual = nil
-		s.pendingManualSummary = ""
-		s.controller.MarkWeatherApplied(
-			s.weather.Category,
-			s.weather.ATSWeatherIndex,
-			s.weather.ATSSkyboxIndex,
-			s.settings.LockVanillaRain,
-			time.Now(),
-		)
-		if len(handlingCmds) > 0 {
-			s.controller.MarkHandlingApplied(targetIcy)
-			s.settings.IcyHandlingActive = targetIcy
-			s.saveSettings()
-		}
-	} else {
-		s.pendingManual = cmds
-		s.pendingManualSummary = summary
-		s.addLog("Queued weather sync! Click back into ATS (unpaused) to apply.")
-	}
+	summary = fmt.Sprintf("Manual Weather Sync: %s (%.0fF)", s.weather.ProfileLabel, s.weather.TemperatureF)
+	return cmds, summary, len(handlingCmds) > 0, tgt
 }
 
-func (s *AppState) TriggerForceTime() {
+func (s *AppState) TriggerForceTime() ActionResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if !s.settings.LiveKeys {
+		msg := "Live Control is OFF — turn Live Control ON first!"
+		s.addLog("[Dry-Run] Manual Time Sync skipped (Live Control OFF)")
+		return ActionResult{OK: false, State: "dry_run", Message: msg}
+	}
+	if s.syncInFlight || s.manualSyncRunning {
+		return ActionResult{OK: false, State: "busy", Message: "Sync already in progress — wait a couple seconds"}
+	}
+	if !s.settings.DemoMode && !s.telemetry.Connected {
+		return ActionResult{OK: false, State: "error", Message: "ATS is not running yet — launch ATS first"}
+	}
 	if s.weather == nil {
 		s.addLog("No local time loaded yet — connect to ATS or enable Demo Mode first.")
-		return
+		return ActionResult{OK: false, State: "error", Message: "Waiting for ATS GPS local time..."}
 	}
+
+	now := time.Now()
 	cmd := s.controller.PlanTimeCommand("startup", s.weather.LocalTime, s.telemetry.GameTimeMinutes, false, true)
 	summary := fmt.Sprintf("Manual Time Sync: %s (%s)",
 		s.weather.LocalTimeStr, s.weather.TimezoneName)
-	if s.settings.LiveKeys && s.settings.WheelSafeStoppedOnly && s.truckMoving {
+	if s.settings.WheelSafeStoppedOnly && s.truckMoving {
 		s.pendingManual = []string{cmd}
 		s.pendingManualSummary = summary
 		s.pendingAutoReason = "Queued: will sync time safely when truck stops"
 		s.addLog("Wheel-Safe: truck is moving — queued Sync Time until you come to a stop!")
-		return
+		return ActionResult{OK: true, State: "queued", Message: "Truck moving — queued time sync until stopped"}
 	}
-	if s.dispatchBatch(summary, []string{cmd}, true) {
-		s.pendingManual = nil
-		s.pendingManualSummary = ""
-		s.controller.MarkTimeApplied()
-	} else {
+	if !s.settings.DemoMode && s.telemetry.Paused {
 		s.pendingManual = []string{cmd}
 		s.pendingManualSummary = summary
-		s.addLog("Queued time sync! Click back into ATS (unpaused) to apply.")
+		s.pendingAutoReason = "ATS paused — will sync time when resumed"
+		return ActionResult{OK: true, State: "queued", Message: "ATS paused — queued time sync on resume"}
 	}
+	if s.inSceneLoadGraceLocked(s.settings.DemoMode, now) {
+		s.pendingManual = []string{cmd}
+		s.pendingManualSummary = summary
+		s.pendingAutoReason = "Waiting for ATS scene load to settle..."
+		return ActionResult{OK: true, State: "queued", Message: "ATS loading city — syncing time in a few seconds"}
+	}
+
+	s.manualSyncRunning = true
+	timeStr := s.weather.LocalTimeStr
+	go func() {
+		s.mu.Lock()
+		defer func() {
+			s.manualSyncRunning = false
+			s.mu.Unlock()
+		}()
+		if s.dispatchBatch(summary, []string{cmd}, true) {
+			s.pendingManual = nil
+			s.pendingManualSummary = ""
+			s.pendingAutoReason = ""
+			s.controller.MarkTimeApplied()
+			s.setActionStatusLocked("applied", "Synced ATS clock to "+timeStr+"!")
+		} else {
+			s.pendingManual = []string{cmd}
+			s.pendingManualSummary = summary
+			s.pendingAutoReason = "Queued time sync — click ATS (unpaused) to apply"
+			s.addLog("Queued time sync! Click back into ATS (unpaused) to apply.")
+			s.setActionStatusLocked("queued", "Queued time sync — will apply when ATS is ready")
+		}
+	}()
+	return ActionResult{OK: true, State: "syncing", Message: "Syncing ATS clock to " + timeStr + "..."}
 }
 
 // CheckUpdatesAsync checks GitHub Releases in the background without blocking ATS or the UI.
@@ -770,6 +981,11 @@ func main() {
 			"weather":           app.weather,
 			"pendingManual":     app.pendingManualSummary,
 			"pendingAutoReason": app.pendingAutoReason,
+			"lastAction": map[string]any{
+				"seq":     app.lastActionSeq,
+				"state":   app.lastActionState,
+				"message": app.lastActionMsg,
+			},
 		}
 		app.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -810,23 +1026,23 @@ func main() {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 	tunnelMux.HandleFunc("/api/force-weather", func(w http.ResponseWriter, r *http.Request) {
-		app.TriggerForceWeather()
+		res := app.TriggerForceWeather()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		_ = json.NewEncoder(w).Encode(res)
 	})
 	tunnelMux.HandleFunc("/api/force-time", func(w http.ResponseWriter, r *http.Request) {
-		app.TriggerForceTime()
+		res := app.TriggerForceTime()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		_ = json.NewEncoder(w).Encode(res)
 	})
 	tunnelMux.HandleFunc("/api/test-profile", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Category string `json:"category"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		ok := app.TriggerTestProfile(req.Category)
+		res := app.TriggerTestProfile(req.Category)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": ok})
+		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	app.tunnelMgr = NewTunnelManager(tunnelMux, func(msg string) {
@@ -895,7 +1111,12 @@ func main() {
 			"pendingCommands":   app.pendingManual,
 			"pendingManual":     app.pendingManualSummary,
 			"pendingAutoReason": app.pendingAutoReason,
-			"logs":              app.logs,
+			"lastAction": map[string]any{
+				"seq":     app.lastActionSeq,
+				"state":   app.lastActionState,
+				"message": app.lastActionMsg,
+			},
+			"logs": app.logs,
 		}
 		app.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -1029,25 +1250,21 @@ func main() {
 			Category string `json:"category"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-
+		res := app.TriggerTestProfile(req.Category)
 		w.Header().Set("Content-Type", "application/json")
-		if !app.TriggerTestProfile(req.Category) {
-			_, _ = w.Write([]byte(`{"ok":false,"error":"unknown weather profile"}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	mux.HandleFunc("/api/force-weather", func(w http.ResponseWriter, r *http.Request) {
-		app.TriggerForceWeather()
+		res := app.TriggerForceWeather()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	mux.HandleFunc("/api/force-time", func(w http.ResponseWriter, r *http.Request) {
-		app.TriggerForceTime()
+		res := app.TriggerForceTime()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	mux.HandleFunc("/api/setup/enable-console", func(w http.ResponseWriter, r *http.Request) {

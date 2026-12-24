@@ -1,4 +1,4 @@
-# ATS Live Weather v2.8.3
+# ATS Live Weather v2.8.4
 
 Real-time GPS weather, seasonal daylight, and smart time-of-day companion app for **American Truck Simulator**.
 
@@ -70,7 +70,7 @@ Pulls **live US airport observations (METAR/ASOS)** directly from the official *
 
 - **Gradual (`i`) transitions** (default) skip `g_set_skybox` when ramping into rain so ATS's clouds darken and drizzle builds naturally as you return to highway speed.
 - If you drive straight into a rainy destination yard without stopping along the way (especially when walking around at 1:1 time with mods like `TMRealWalk`), press **`Ctrl + Shift + S`** to snap immediately into live rain.
-- Every script run writes clean `[ATSLiveWeather]` tags to ATS's console via `exec /home/ats_lw.cfg`.
+- Every script run writes clean `[ATSLiveWeather]` tags to ATS's console via `exec /home/0.cfg`.
 
 ### Smart "Between Jobs Only" Time Sync & Sleep Compatibility
 - **Between Jobs Only (Recommended):** Automatically locks time sync **OFF** while you're hauling an active delivery (`On Delivery`), so truck-stop sleeping (+10 hr rest) and delivery deadlines work 100% normally. Once you drop off your trailer (`Between Jobs`), ATS's clock automatically resyncs to real-world local time for your truck's timezone!
