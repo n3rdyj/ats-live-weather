@@ -389,6 +389,41 @@
     display: flex; align-items: center; justify-content: center;
     filter: drop-shadow(0 0 7px rgba(56,189,248,0.95));
   }
+  .dest-pin-icon {
+    width: 32px; height: 32px;
+    display: flex; align-items: center; justify-content: center;
+    filter: drop-shadow(0 2px 6px rgba(0,0,0,0.75));
+  }
+  .cargo-card {
+    display: none;
+    background: var(--panel);
+    border: 1px solid rgba(56,189,248,0.45);
+    border-radius: 14px;
+    padding: 13px;
+  }
+  .cargo-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 10px;
+  }
+  .cargo-title { font-size: 0.94rem; font-weight: 800; color: var(--text); }
+  .cargo-route-sub { font-size: 0.78rem; color: var(--accent); font-weight: 700; margin-top: 2px; }
+  .cargo-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .strip-cargo {
+    font-size: 0.72rem;
+    color: #bae6fd;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 1px;
+  }
+  @media (max-height: 460px) {
+    .strip-cargo { display: none; }
+  }
   .leaflet-control-attribution { font-size: 9px !important; background: rgba(11,18,32,0.65) !important; color: #94a3b8 !important; }
   .leaflet-control-attribution a { color: #cbd5e1 !important; }
 </style>
@@ -422,6 +457,7 @@
         <div class="map-controls">
           <div class="map-btn-group">
             <button id="followBtn" class="map-btn active" onclick="toggleFollow()">📍 Follow</button>
+            <button id="routeFitBtn" class="map-btn" style="display:none;" onclick="fitRouteBounds()">🛣️ Route</button>
             <button id="styleBtn" class="map-btn" onclick="cycleMapStyle()">🌙 Night GPS</button>
             <button id="radarBtn" class="map-btn active" onclick="toggleRadar()">🌧️ Radar</button>
             <button id="opacBtn" class="map-btn" onclick="cycleRadarOpacity()">45%</button>
@@ -445,6 +481,7 @@
             <div class="strip-meta">
               <div id="mCond" class="strip-cond">Waiting for ATS...</div>
               <div id="mLoc" class="strip-loc">Launch ATS to track truck GPS</div>
+              <div id="mCargo" class="strip-cargo" style="display:none;"></div>
             </div>
           </div>
           <div class="strip-right">
@@ -531,6 +568,30 @@
           </div>
         </div>
 
+        <div id="cargoCard" class="cargo-card">
+          <div class="cargo-head">
+            <div>
+              <div id="cTitle" class="cargo-title">📦 Active Delivery</div>
+              <div id="cRoute" class="cargo-route-sub">--</div>
+            </div>
+            <button class="sync-pill-btn" onclick="setActiveTab('map'); setTimeout(fitRouteBounds, 100);">🛣️ View Route</button>
+          </div>
+          <div class="cargo-grid">
+            <div class="metric">
+              <div class="metric-lbl">Cargo Weight</div>
+              <div id="cWeight" class="metric-val">--</div>
+            </div>
+            <div class="metric">
+              <div class="metric-lbl">Distance Left</div>
+              <div id="cDist" class="metric-val">--</div>
+            </div>
+            <div class="metric">
+              <div class="metric-lbl">Route ETA</div>
+              <div id="cEta" class="metric-val">--</div>
+            </div>
+          </div>
+        </div>
+
         <div id="iceBanner" class="banner ice-alert">
           ❄️ Slippery Snow &amp; Ice Handling Active — longer braking distance &amp; reduced stability
         </div>
@@ -570,6 +631,10 @@ let state = null;
 let map = null;
 let baseLayer = null;
 let truckMarker = null;
+let routeGlowLine = null;
+let routeMainLine = null;
+let destMarker = null;
+let lastRouteSig = '';
 let followTruck = true;
 let radarOn = true;
 let radarAnimating = true;
@@ -802,6 +867,92 @@ function makeTruckIcon(headingDeg) {
   });
 }
 
+function makeDestIcon() {
+  return L.divIcon({
+    className: 'dest-pin-icon',
+    iconSize: [32, 32],
+    iconAnchor: [16, 30],
+    html: `<svg width="32" height="32" viewBox="0 0 32 32">
+      <path d="M16 2C10.5 2 6 6.5 6 12c0 7.5 10 18 10 18s10-10.5 10-18c0-5.5-4.5-10-10-10z" fill="#22c55e" stroke="#ffffff" stroke-width="2"/>
+      <circle cx="16" cy="12" r="4.5" fill="#0b1220"/>
+      <circle cx="16" cy="12" r="2.2" fill="#bbf7d0"/>
+    </svg>`
+  });
+}
+
+function fmtWeightLbs(lbs) {
+  if (!lbs || lbs <= 0) return '';
+  return lbs.toLocaleString('en-US') + ' lbs';
+}
+
+function fmtMiles(mi) {
+  if (!mi || mi <= 0) return '';
+  return mi >= 10 ? `${Math.round(mi).toLocaleString('en-US')} mi` : `${mi.toFixed(1)} mi`;
+}
+
+function fmtRouteEta(sec) {
+  if (!sec || sec <= 0) return '--';
+  const totalMin = Math.max(1, Math.round(sec / 60));
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function clearRouteOverlay() {
+  if (routeGlowLine && map) { map.removeLayer(routeGlowLine); routeGlowLine = null; }
+  if (routeMainLine && map) { map.removeLayer(routeMainLine); routeMainLine = null; }
+  if (destMarker && map) { map.removeLayer(destMarker); destMarker = null; }
+  lastRouteSig = '';
+}
+
+function updateRouteOverlay(route) {
+  const fitBtn = document.getElementById('routeFitBtn');
+  if (!map || !route || !route.active || !route.points || route.points.length < 2) {
+    clearRouteOverlay();
+    if (fitBtn) fitBtn.style.display = 'none';
+    return;
+  }
+  if (fitBtn) fitBtn.style.display = 'inline-block';
+
+  const pts = route.points;
+  const sig = `${route.destCity}|${route.destState}|${route.isHighway}|${pts.length}|${pts[0][0].toFixed(3)},${pts[0][1].toFixed(3)}|${pts[pts.length-1][0].toFixed(3)},${pts[pts.length-1][1].toFixed(3)}`;
+  if (sig !== lastRouteSig) {
+    clearRouteOverlay();
+    lastRouteSig = sig;
+    routeGlowLine = L.polyline(pts, {
+      color: '#0284c7',
+      weight: 9,
+      opacity: 0.40,
+      lineCap: 'round',
+      lineJoin: 'round'
+    }).addTo(map);
+    routeMainLine = L.polyline(pts, {
+      color: '#38bdf8',
+      weight: 4.5,
+      opacity: 0.96,
+      dashArray: route.isHighway ? null : '8 8',
+      lineCap: 'round',
+      lineJoin: 'round'
+    }).addTo(map);
+    const destLabel = route.destState ? `${route.destCity}, ${route.destState}` : route.destCity;
+    const tipParts = [`🏁 ${destLabel}`];
+    if (route.destCompany) tipParts.push(route.destCompany);
+    if (route.routeMiles > 0) tipParts.push(fmtMiles(route.routeMiles));
+    destMarker = L.marker([route.destLat, route.destLon], { icon: makeDestIcon(), zIndexOffset: 480 })
+      .bindTooltip(tipParts.join(' • '), { direction: 'top', offset: [0, -28] })
+      .addTo(map);
+  }
+}
+
+function fitRouteBounds() {
+  if (!map || !routeMainLine) return;
+  followTruck = false;
+  updateMapButtons();
+  const bounds = routeMainLine.getBounds();
+  if (truckMarker) bounds.extend(truckMarker.getLatLng());
+  map.fitBounds(bounds, { padding: [44, 44], animate: true });
+}
+
 function compassLabel(deg) {
   const dirs = ['N','NE','E','SE','S','SW','W','NW'];
   return dirs[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
@@ -1012,15 +1163,23 @@ async function refresh() {
       qb.style.display = qText ? 'block' : 'none';
     }
 
+    const route = st.route || {};
+    const hasJob = !!(st.telemetry.connected && st.telemetry.onJob && (route.destCity || st.telemetry.cityDst));
+    const destCityName = route.destCity || st.telemetry.cityDst || '';
+    const destFull = route.destState ? `${destCityName}, ${route.destState}` : destCityName;
+    const cargoName = route.cargoName || st.telemetry.cargoName || '';
+    const cargoLbs = route.cargoLbs || st.telemetry.cargoWeightLbs || 0;
+    const routeMiles = route.routeMiles || st.telemetry.routeDistMiles || 0;
+    const routeSec = route.routeSec || st.telemetry.routeTimeSec || 0;
+
     let activeCat = '';
     if (st.weather) {
       const w = st.weather;
       activeCat = w.category;
       const tempTxt = `${Math.round(w.temperatureF)}°F`;
       const condTxt = `${w.description} [${w.profileLabel}${icy ? ' • ICY' : ''}]`;
-      const locTxt = w.locationName
-        ? `${w.locationName} • ${w.source || 'Live'}`
-        : `${st.lat.toFixed(2)}, ${st.lon.toFixed(2)} • ${w.source || 'Live'}`;
+      const baseCity = w.locationName || `${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}`;
+      const locTxt = `${baseCity} • ${w.source || 'Live'}`;
       const shortT = (w.localTimeStr || '').split(' (')[0] || '--:--';
 
       document.getElementById('wIcon').textContent = w.icon || '🌤️';
@@ -1031,21 +1190,64 @@ async function refresh() {
       document.getElementById('wTz').textContent = w.timezoneName || 'Local Time';
       document.getElementById('mWind').textContent = `${Math.round(w.windSpeedMph)} mph • ${Math.round(w.cloudCoverPct)}%`;
 
-      // Mirror into full-width bottom live weather strip
+      // Mirror into full-width bottom live weather strip (with Cargo & Destination right under city!)
       document.getElementById('mIcon').textContent = w.icon || '🌤️';
       document.getElementById('mTemp').textContent = tempTxt;
       document.getElementById('mCond').textContent = condTxt;
-      document.getElementById('mLoc').textContent = w.locationName || `${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}`;
+      document.getElementById('mLoc').textContent = hasJob && destFull
+        ? `${baseCity}  →  🏁 ${destFull}${routeMiles > 0 ? ' (' + fmtMiles(routeMiles) + ')' : ''}`
+        : baseCity;
       document.getElementById('mTime').textContent = shortT;
     }
 
+    const mCargoEl = document.getElementById('mCargo');
+    const cargoCardEl = document.getElementById('cargoCard');
+    if (hasJob) {
+      const cargoBits = [];
+      if (cargoName) cargoBits.push(`📦 ${cargoName}`);
+      if (cargoLbs > 0) cargoBits.push(fmtWeightLbs(cargoLbs));
+      if (route.destCompany) cargoBits.push(`@ ${route.destCompany}`);
+      mCargoEl.textContent = cargoBits.join(' • ');
+      mCargoEl.style.display = cargoBits.length > 0 ? 'block' : 'none';
+
+      cargoCardEl.style.display = 'block';
+      document.getElementById('cTitle').textContent = cargoName ? `📦 ${cargoName}` : '📦 Active Delivery';
+      const srcStr = route.sourceCity || st.telemetry.citySrc || 'Current Location';
+      const compStr = route.destCompany ? ` (${route.destCompany})` : '';
+      document.getElementById('cRoute').textContent = `${srcStr} → 🏁 ${destFull}${compStr}`;
+      document.getElementById('cWeight').textContent = cargoLbs > 0
+        ? `${fmtWeightLbs(cargoLbs)}`
+        : '--';
+      document.getElementById('cDist').textContent = routeMiles > 0 ? fmtMiles(routeMiles) : '--';
+      document.getElementById('cEta').textContent = fmtRouteEta(routeSec);
+    } else {
+      mCargoEl.style.display = 'none';
+      cargoCardEl.style.display = 'none';
+    }
+
     if (st.telemetry.connected) {
-      const jobTxt = st.telemetry.onJob ? '📦 On Delivery' : '🅿️ Between Jobs';
-      document.getElementById('mJob').textContent = jobTxt;
+      const jobTxt = hasJob
+        ? (routeMiles > 0 ? `🏁 ${fmtMiles(routeMiles)} • ${fmtRouteEta(routeSec)}` : `🏁 ${destFull}`)
+        : '🅿️ Between Jobs';
+      document.getElementById('mJob').textContent = st.telemetry.onJob ? '📦 On Delivery' : '🅿️ Between Jobs';
       document.getElementById('mMiniJob').textContent = jobTxt;
       document.getElementById('mAtsClock').textContent = fmtAtsClock(st.telemetry.gameTimeMinutes);
-      document.getElementById('gpsPill').textContent =
-        (st.weather && st.weather.locationName) ? `📍 ${st.weather.locationName}` : `📍 ${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}`;
+
+      const cityShort = (st.weather && st.weather.locationName)
+        ? st.weather.locationName
+        : `${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}`;
+      if (hasJob && destFull) {
+        const pillParts = [`📍 ${cityShort} → 🏁 ${destFull}`];
+        if (cargoName || cargoLbs > 0) {
+          const wt = cargoLbs > 0 ? ` (${fmtWeightLbs(cargoLbs)})` : '';
+          pillParts.push(`📦 ${cargoName || 'Cargo'}${wt}`);
+        }
+        document.getElementById('gpsPill').textContent = pillParts.join(' • ');
+      } else {
+        document.getElementById('gpsPill').textContent = `📍 ${cityShort}`;
+      }
+
+      updateRouteOverlay(route);
 
       if (map && (st.lat !== 0 || st.lon !== 0)) {
         if (!truckMarker) {
@@ -1063,6 +1265,7 @@ async function refresh() {
       }
     } else {
       document.getElementById('gpsPill').textContent = 'Start ATS (or Demo Mode) for truck GPS';
+      clearRouteOverlay();
     }
 
     const setT = (id, on, onTxt, offTxt, warnStyle) => {

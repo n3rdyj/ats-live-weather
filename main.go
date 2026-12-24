@@ -84,6 +84,7 @@ type AppState struct {
 	truckHeadingDeg      float64
 	truckMoving          bool
 	weather              *WeatherReport
+	routeMgr             *RouteManager
 	lanServer            *LANServerManager
 	tunnelMgr            *TunnelManager
 	localBaseURL         string
@@ -137,6 +138,7 @@ func newAppState(demoMode, offlineMode bool) *AppState {
 		},
 		controller:  NewSyncController(),
 		demo:        NewDemoSimulator(),
+		routeMgr:    NewRouteManager(),
 		updateInfo:  UpdateInfo{CurrentVersion: AppVersion, DownloadURL: GitHubReleasesPageURL},
 		settingsLoc: loc,
 	}
@@ -367,6 +369,9 @@ func (s *AppState) tick() bool {
 		if wasConnected {
 			s.addLog("Disconnected from ATS.")
 			s.controller.ResetSession()
+			if s.routeMgr != nil {
+				s.routeMgr.Update(frame, 0, 0, true)
+			}
 			s.pendingAutoReason = ""
 			s.unpausedAt = time.Time{}
 			s.fastTraveledAt = time.Time{}
@@ -426,6 +431,11 @@ func (s *AppState) tick() bool {
 	lat, lon := ATSToLatLon(frame.X, frame.Z)
 	s.lat, s.lon = lat, lon
 
+	// Refresh live GPS destination route & cargo summary asynchronously (non-blocking)
+	if s.routeMgr != nil {
+		s.routeMgr.Update(frame, lat, lon, offlineMode)
+	}
+
 	// Small-city localized patch detection: re-check every ~7.5 real miles (12 km) or 3 minutes,
 	// with a 30-second rate-limit floor on fast interstates — EXCEPT immediate fetch on fast travel (>= 40 km)!
 	distKm := 0.0
@@ -433,7 +443,7 @@ func (s *AppState) tick() bool {
 		distKm = HaversineKm(s.lastLat, s.lastLon, lat, lon)
 	}
 	teleported := s.hasLastPos && distKm >= 40.0
-	if teleported && s.fastTraveledAt.IsZero() {
+	if teleported && (s.fastTraveledAt.IsZero() || now.Sub(s.fastTraveledAt) > 15*time.Second) {
 		s.fastTraveledAt = now
 		inGrace = s.inSceneLoadGraceLocked(demoMode, now)
 	}
@@ -968,6 +978,7 @@ func main() {
 		_, _ = w.Write([]byte(tabletIconSVG))
 	})
 	tunnelMux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		routeSnap := app.routeMgr.Snapshot()
 		app.mu.Lock()
 		payload := map[string]any{
 			"version":           AppVersion,
@@ -979,6 +990,7 @@ func main() {
 			"truckHeadingDeg":   app.truckHeadingDeg,
 			"truckMoving":       app.truckMoving,
 			"weather":           app.weather,
+			"route":             routeSnap,
 			"pendingManual":     app.pendingManualSummary,
 			"pendingAutoReason": app.pendingAutoReason,
 			"lastAction": map[string]any{
@@ -1089,6 +1101,7 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		routeSnap := app.routeMgr.Snapshot()
 		app.mu.Lock()
 		setupSt, autoStart := app.getSetupCachedLocked()
 		tInfo := app.lanServer.Info(app.settings.TabletMode, app.localBaseURL)
@@ -1103,6 +1116,7 @@ func main() {
 			"truckHeadingDeg":   app.truckHeadingDeg,
 			"truckMoving":       app.truckMoving,
 			"weather":           app.weather,
+			"route":             routeSnap,
 			"tablet":            tInfo,
 			"tunnel":            tunInfo,
 			"setup":             setupSt,

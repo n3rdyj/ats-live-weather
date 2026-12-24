@@ -525,3 +525,56 @@ func TestFastTravelGraceAndActionFeedback(t *testing.T) {
 		t.Fatalf("expected paused TriggerForceWeather to queue immediately, got %+v", res)
 	}
 }
+
+func TestCargoTelemetryAndRouteDisambiguation(t *testing.T) {
+	buf := make([]byte, 4400)
+	buf[0] = 1                                                    // sdkActive
+	binary.LittleEndian.PutUint32(buf[748:752], math.Float32bits(20000.0))  // cargoMass = 20,000 kg (~44,092 lbs)
+	binary.LittleEndian.PutUint32(buf[1060:1064], math.Float32bits(160934.4)) // routeDistance = 100.0 mi
+	binary.LittleEndian.PutUint32(buf[1064:1068], math.Float32bits(7200.0)) // routeTime = 2h
+	binary.LittleEndian.PutUint32(buf[1068:1072], math.Float32bits(29.0576)) // speedLimit = 65 mph
+	copy(buf[2620:], "Excavator\x00")
+	copy(buf[2748:], "Denver\x00")
+	copy(buf[2876:], "Wallbert\x00")
+	copy(buf[3004:], "Kansas City\x00")
+	buf[4300] = 1 // onJob = true
+
+	f := ParseSCSTelemetryBytes(buf)
+	if !f.OnJob || f.CargoName != "Excavator" || f.CityDst != "Denver" || f.CompDst != "Wallbert" || f.CitySrc != "Kansas City" {
+		t.Fatalf("unexpected cargo strings parse: %+v", f)
+	}
+	if f.CargoWeightLbs < 44000 || f.CargoWeightLbs > 44200 {
+		t.Fatalf("expected ~44092 lbs, got %d", f.CargoWeightLbs)
+	}
+	if math.Abs(f.RouteDistMiles-100.0) > 0.2 || f.SpeedLimitMph != 65 {
+		t.Fatalf("unexpected route/speed parse: dist=%.1f spd=%d", f.RouteDistMiles, f.SpeedLimitMph)
+	}
+
+	// Off-job clears stale cargo/destination strings
+	buf[4300] = 0
+	fOff := ParseSCSTelemetryBytes(buf)
+	if fOff.CargoName != "" || fOff.CityDst != "" || fOff.CargoWeightLbs != 0 {
+		t.Fatalf("expected off-job telemetry to clear stale cargo info, got %+v", fOff)
+	}
+
+	// Disambiguate Springfield (MO vs IL vs OR) from Kansas City with ~270 km ATS road distance
+	cands := []geoCandidate{
+		{Lat: 44.0462, Lon: -123.0220, StateCode: "OR"}, // ~2400 km away
+		{Lat: 39.7817, Lon: -89.6501, StateCode: "IL"},  // ~430 km away
+		{Lat: 37.2090, Lon: -93.2923, StateCode: "MO"},  // ~235 km away (~270/1.18 = 229 km!)
+	}
+	best, ok := SelectBestDestinationCandidate(cands, 39.0997, -94.5786, 270.0)
+	if !ok || best.StateCode != "MO" {
+		t.Fatalf("expected Springfield, MO to win proximity match, got %+v", best)
+	}
+
+	// DownsampleRoutePoints preserves exact start & end
+	raw := make([][2]float64, 500)
+	for i := range raw {
+		raw[i] = [2]float64{35.0 + float64(i)*0.01, -100.0}
+	}
+	ds := DownsampleRoutePoints(raw, 100)
+	if len(ds) != 100 || ds[0] != raw[0] || ds[len(ds)-1] != raw[len(raw)-1] {
+		t.Fatalf("unexpected downsampled route: len=%d", len(ds))
+	}
+}
