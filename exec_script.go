@@ -10,16 +10,22 @@ import (
 const atsExecScriptFilename = "0.cfg"
 const atsExecConsoleCommand = "exec /home/" + atsExecScriptFilename
 
+func stripCfgNewlines(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return strings.TrimSpace(s)
+}
+
 // BuildATSExecScript formats a batch of ATS console commands with a clean [ATSLiveWeather]
 // echo banner so every action is clearly tagged inside ATS's console and game.log.txt.
 func BuildATSExecScript(summary string, cmds []string) string {
 	var b strings.Builder
-	if summary != "" {
-		safeSummary := strings.ReplaceAll(summary, `"`, `'`)
+	if cleanSummary := stripCfgNewlines(summary); cleanSummary != "" {
+		safeSummary := strings.ReplaceAll(cleanSummary, `"`, `'`)
 		b.WriteString(fmt.Sprintf("echo \"[ATSLiveWeather] %s\"\n", safeSummary))
 	}
 	for _, cmd := range cmds {
-		trimmed := strings.TrimSpace(cmd)
+		trimmed := stripCfgNewlines(cmd)
 		if trimmed == "" {
 			continue
 		}

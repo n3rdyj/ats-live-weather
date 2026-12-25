@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -124,6 +125,8 @@ type AppState struct {
 	cbLastAlertEvent      string
 	cbLastAutoBroadcastAt time.Time
 	cbAnnouncedMiles      map[int]bool
+	updateCheckInFlight   atomic.Bool
+	cbTestInFlight        atomic.Bool
 }
 
 func newAppState(demoMode, offlineMode bool) *AppState {
@@ -249,9 +252,44 @@ func (s *AppState) loadSettings() {
 
 func (s *AppState) saveSettings() {
 	data, err := json.MarshalIndent(s.settings, "", "  ")
-	if err == nil {
-		_ = os.WriteFile(s.settingsLoc, data, 0644)
+	if err != nil {
+		return
 	}
+	tmp := s.settingsLoc + ".tmp"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, s.settingsLoc); err != nil {
+		_ = os.Remove(tmp)
+		_ = os.WriteFile(s.settingsLoc, data, 0600)
+	}
+}
+
+// snapshotSettingsLocked returns a concurrency-safe copy of AppSettings with its WeatherProfiles map cloned.
+func (s *AppState) snapshotSettingsLocked() AppSettings {
+	cp := s.settings
+	cp.WeatherProfiles = s.cloneProfilesLocked()
+	return cp
+}
+
+// getSetupCached refreshes ATS setup & Windows AutoStart outside s.mu so slow disk/registry probes never stall ticks or UI.
+func (s *AppState) getSetupCached() (SetupStatus, bool) {
+	s.mu.Lock()
+	stale := time.Since(s.cachedSetupAt) > 10*time.Second
+	st := s.cachedSetup
+	autoStart := s.cachedAutoStart
+	s.mu.Unlock()
+	if !stale {
+		return st, autoStart
+	}
+	freshSt := CheckATSSetup()
+	freshAuto := IsAutoStartEnabled()
+	s.mu.Lock()
+	s.cachedSetup = freshSt
+	s.cachedAutoStart = freshAuto
+	s.cachedSetupAt = time.Now()
+	s.mu.Unlock()
+	return freshSt, freshAuto
 }
 
 func (s *AppState) addLog(msg string) {
@@ -968,7 +1006,11 @@ func (s *AppState) TriggerTestCB(forceOutput string) ActionResult {
 	s.addLog(fmt.Sprintf("CB Radio Test (%s): %s", vDef.Label, msg))
 	s.mu.Unlock()
 
+	if !s.cbTestInFlight.CompareAndSwap(false, true) {
+		return ActionResult{OK: false, State: "busy", Message: "CB Radio test already transmitting — wait a moment"}
+	}
 	go func() {
+		defer s.cbTestInFlight.Store(false)
 		if _, err := s.cbHub.Broadcast(msg, cfg, forceOutput); err != nil {
 			s.mu.Lock()
 			s.addLog("CB Radio playback error: " + err.Error())
@@ -1188,7 +1230,11 @@ func (s *AppState) applyCBPatchLocked(p *CBVoiceSettings) {
 // CheckUpdatesAsync checks GitHub Releases in the background without blocking ATS or the UI.
 // If showPopupWhenIdle is true and ATS is not currently running, opens a clean native update dialog once per version.
 func (s *AppState) CheckUpdatesAsync(showPopupWhenIdle bool, manual bool) {
+	if !s.updateCheckInFlight.CompareAndSwap(false, true) {
+		return
+	}
 	go func() {
+		defer s.updateCheckInFlight.Store(false)
 		info := FetchLatestGitHubRelease()
 		s.mu.Lock()
 		s.updateInfo = info
@@ -1270,20 +1316,22 @@ func main() {
 	app.startLoop()
 
 	mux := http.NewServeMux()
-	app.lanServer = NewLANServerManager(mux)
 
-	// Isolated Tablet-only handler for the outbound Secure HTTPS Tunnel:
-	// NEVER exposes PC Setup (/), Quit (/api/quit), Firewall, or AutoStart endpoints!
+	// Isolated Tablet-only handler for BOTH the LAN Wi-Fi server (:8766) and the Secure HTTPS Tunnel:
+	// NEVER exposes PC Setup (/), Quit (/api/quit), Firewall, AutoStart, or Tunnel PairURL!
 	tunnelMux := http.NewServeMux()
 	tunnelMux.HandleFunc("/tablet", func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(embeddedTabletUI))
 	})
 	tunnelMux.HandleFunc("/manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/manifest+json")
 		_, _ = w.Write([]byte(tabletPWAManifest))
 	})
 	tunnelMux.HandleFunc("/icon.svg", func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "image/svg+xml")
 		_, _ = w.Write([]byte(tabletIconSVG))
 	})
@@ -1293,7 +1341,7 @@ func main() {
 		app.mu.Lock()
 		payload := map[string]any{
 			"version":           AppVersion,
-			"settings":          app.settings,
+			"settings":          app.snapshotSettingsLocked(),
 			"telemetry":         app.telemetry,
 			"lat":               app.lat,
 			"lon":               app.lon,
@@ -1312,10 +1360,14 @@ func main() {
 			},
 		}
 		app.mu.Unlock()
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(payload)
 	})
 	tunnelMux.HandleFunc("/api/settings", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		var patch struct {
 			LiveKeys             *bool            `json:"liveKeys"`
 			WheelSafeStoppedOnly *bool            `json:"wheelSafeStoppedOnly"`
@@ -1323,7 +1375,7 @@ func main() {
 			SlipperySnowHandling *bool            `json:"slipperySnowHandling"`
 			CB                   *CBVoiceSettings `json:"cb"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&patch)
+		_ = decodeBoundedJSON(w, r, &patch)
 		app.mu.Lock()
 		if patch.LiveKeys != nil {
 			wasLive := app.settings.LiveKeys
@@ -1351,10 +1403,12 @@ func main() {
 		}
 		app.saveSettings()
 		app.mu.Unlock()
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 	tunnelMux.HandleFunc("/api/cb/voices", func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"neuralVoices": ListNeuralVoices(),
@@ -1362,11 +1416,15 @@ func main() {
 		})
 	})
 	tunnelMux.HandleFunc("/api/cb/test", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		var req struct {
 			ForceOutput string `json:"forceOutput"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = decodeBoundedJSON(w, r, &req)
 		res := app.TriggerTestCB(req.ForceOutput)
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	})
@@ -1376,31 +1434,49 @@ func main() {
 			http.NotFound(w, r)
 			return
 		}
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "audio/wav")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(wav)
 	})
 	tunnelMux.HandleFunc("/api/force-weather", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		res := app.TriggerForceWeather()
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	})
 	tunnelMux.HandleFunc("/api/force-time", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		res := app.TriggerForceTime()
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	})
 	tunnelMux.HandleFunc("/api/test-profile", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		var req struct {
 			Category string `json:"category"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = decodeBoundedJSON(w, r, &req)
 		res := app.TriggerTestProfile(req.Category)
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	})
 
-	app.tunnelMgr = NewTunnelManager(tunnelMux, func(msg string) {
+	// Bind BOTH LAN :8766 and Cloudflare Tunnel strictly to the isolated tablet-only handler!
+	securedTabletHandler := wrapTabletSecurity(tunnelMux)
+	app.lanServer = NewLANServerManager(securedTabletHandler)
+	defer func() { _ = app.lanServer.SetEnabled(false) }()
+
+	app.tunnelMgr = NewTunnelManager(securedTabletHandler, func(msg string) {
 		app.mu.Lock()
 		app.addLog(msg)
 		app.mu.Unlock()
@@ -1408,11 +1484,13 @@ func main() {
 	defer app.tunnelMgr.Stop()
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(embeddedUI))
 	})
 
 	mux.HandleFunc("/tablet", func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(embeddedTabletUI))
 	})
@@ -1446,13 +1524,18 @@ func main() {
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		routeSnap := app.routeMgr.Snapshot()
 		cbMeta := app.cbHub.Meta()
-		app.mu.Lock()
-		setupSt, autoStart := app.getSetupCachedLocked()
-		tInfo := app.lanServer.Info(app.settings.TabletMode, app.localBaseURL)
+		setupSt, autoStart := app.getSetupCached()
 		tunInfo := app.tunnelMgr.Status()
+
+		app.mu.Lock()
+		tabletMode := app.settings.TabletMode
+		localBase := app.localBaseURL
+		settingsSnap := app.snapshotSettingsLocked()
+		logsSnap := append([]string(nil), app.logs...)
+		pendingSnap := append([]string(nil), app.pendingManual...)
 		payload := map[string]any{
 			"version":           AppVersion,
-			"settings":          app.settings,
+			"settings":          settingsSnap,
 			"telemetry":         app.telemetry,
 			"lat":               app.lat,
 			"lon":               app.lon,
@@ -1462,12 +1545,11 @@ func main() {
 			"weather":           app.weather,
 			"route":             routeSnap,
 			"cbAudio":           cbMeta,
-			"tablet":            tInfo,
 			"tunnel":            tunInfo,
 			"setup":             setupSt,
 			"autoStart":         autoStart,
 			"update":            app.updateInfo,
-			"pendingCommands":   app.pendingManual,
+			"pendingCommands":   pendingSnap,
 			"pendingManual":     app.pendingManualSummary,
 			"pendingAutoReason": app.pendingAutoReason,
 			"lastAction": map[string]any{
@@ -1475,14 +1557,21 @@ func main() {
 				"state":   app.lastActionState,
 				"message": app.lastActionMsg,
 			},
-			"logs": app.logs,
+			"logs": logsSnap,
 		}
 		app.mu.Unlock()
+
+		// Query cached LAN adapter info strictly outside app.mu!
+		payload["tablet"] = app.lanServer.Info(tabletMode, localBase)
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(payload)
 	})
 
 	mux.HandleFunc("/api/settings", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		var patch struct {
 			LiveKeys             *bool                         `json:"liveKeys"`
 			DemoMode             *bool                         `json:"demoMode"`
@@ -1504,9 +1593,19 @@ func main() {
 			WeatherProfiles      map[string]WeatherProfileRule `json:"weatherProfiles"`
 			ResetProfiles        bool                          `json:"resetProfiles"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&patch)
+		_ = decodeBoundedJSON(w, r, &patch)
+
+		// Toggle LAN server strictly OUTSIDE app.mu to prevent 2s Shutdown deadlock!
+		var tabletErr error
+		var tabletWant *bool
+		if patch.TabletMode != nil {
+			want := *patch.TabletMode
+			tabletWant = &want
+			tabletErr = app.lanServer.SetEnabled(want)
+		}
 
 		app.mu.Lock()
+		localBase := app.localBaseURL
 		if patch.LiveKeys != nil {
 			wasLive := app.settings.LiveKeys
 			app.settings.LiveKeys = *patch.LiveKeys
@@ -1522,11 +1621,14 @@ func main() {
 			app.addLog(fmt.Sprintf("Demo Road Trip mode set to %v", *patch.DemoMode))
 		}
 		if patch.TimeSyncMode != nil {
-			app.settings.TimeSyncMode = *patch.TimeSyncMode
-			app.controller.StartupTimeSynced = false
-			app.controller.BetweenJobsTimeSynced = false
-			app.controller.LastTimeSyncAt = time.Time{}
-			app.addLog("Time-of-day sync mode set to: " + *patch.TimeSyncMode)
+			switch *patch.TimeSyncMode {
+			case "between_jobs", "startup", "off", "continuous_forward":
+				app.settings.TimeSyncMode = *patch.TimeSyncMode
+				app.controller.StartupTimeSynced = false
+				app.controller.BetweenJobsTimeSynced = false
+				app.controller.LastTimeSyncAt = time.Time{}
+				app.addLog("Time-of-day sync mode set to: " + *patch.TimeSyncMode)
+			}
 		}
 		if patch.UseSkyboxControl != nil {
 			app.settings.UseSkyboxControl = *patch.UseSkyboxControl
@@ -1561,18 +1663,11 @@ func main() {
 			app.settings.SlipperySnowHandling = *patch.SlipperySnowHandling
 			app.addLog(fmt.Sprintf("Automatic Slippery Snow & Ice Handling set to %v", *patch.SlipperySnowHandling))
 		}
-		if patch.TabletMode != nil {
-			want := *patch.TabletMode
-			if err := app.lanServer.SetEnabled(want); err != nil {
-				app.addLog(fmt.Sprintf("Tablet Wi-Fi broadcast error: %v", err))
+		if tabletWant != nil {
+			if tabletErr != nil {
+				app.addLog(fmt.Sprintf("Tablet Wi-Fi broadcast error: %v", tabletErr))
 			} else {
-				app.settings.TabletMode = want
-				if want {
-					tInfo := app.lanServer.Info(true, app.localBaseURL)
-					app.addLog("Enabled Tablet / Phone Wi-Fi Companion at " + tInfo.PrimaryURL)
-				} else {
-					app.addLog("Disabled Tablet / Phone Wi-Fi broadcast (0% LAN overhead).")
-				}
+				app.settings.TabletMode = *tabletWant
 			}
 		}
 		if patch.HidePCHUD != nil {
@@ -1613,7 +1708,21 @@ func main() {
 			app.settings.WeatherProfiles = DefaultWeatherProfiles()
 			app.addLog("Reset weather profile mappings to defaults.")
 		} else if len(patch.WeatherProfiles) > 0 {
+			allowedProfiles := DefaultWeatherProfiles()
 			for k, v := range patch.WeatherProfiles {
+				if _, ok := allowedProfiles[k]; !ok {
+					continue
+				}
+				if v.WeatherIndex < 0 {
+					v.WeatherIndex = 0
+				} else if v.WeatherIndex > 1 {
+					v.WeatherIndex = 1
+				}
+				if v.SkyboxIndex < 0 {
+					v.SkyboxIndex = 0
+				} else if v.SkyboxIndex > 20 {
+					v.SkyboxIndex = 20
+				}
 				app.settings.WeatherProfiles[k] = v
 			}
 			app.addLog("Updated custom weather profile skybox mappings.")
@@ -1621,33 +1730,60 @@ func main() {
 		app.saveSettings()
 		app.mu.Unlock()
 
+		if tabletWant != nil && tabletErr == nil {
+			if *tabletWant {
+				tInfo := app.lanServer.Info(true, localBase)
+				app.mu.Lock()
+				app.addLog("Enabled Tablet / Phone Wi-Fi Companion at " + tInfo.PrimaryURL)
+				app.mu.Unlock()
+			} else {
+				app.mu.Lock()
+				app.addLog("Disabled Tablet / Phone Wi-Fi broadcast (0% LAN overhead).")
+				app.mu.Unlock()
+			}
+		}
+
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 
 	mux.HandleFunc("/api/test-profile", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		var req struct {
 			Category string `json:"category"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = decodeBoundedJSON(w, r, &req)
 		res := app.TriggerTestProfile(req.Category)
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	mux.HandleFunc("/api/force-weather", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		res := app.TriggerForceWeather()
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	mux.HandleFunc("/api/force-time", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		res := app.TriggerForceTime()
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	mux.HandleFunc("/api/cb/voices", func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"neuralVoices": ListNeuralVoices(),
@@ -1656,11 +1792,15 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/cb/test", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		var req struct {
 			ForceOutput string `json:"forceOutput"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = decodeBoundedJSON(w, r, &req)
 		res := app.TriggerTestCB(req.ForceOutput)
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
 	})
@@ -1671,20 +1811,29 @@ func main() {
 			http.NotFound(w, r)
 			return
 		}
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "audio/wav")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(wav)
 	})
 
 	mux.HandleFunc("/api/cb/open-voices-folder", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		dir := voicesModelsDir()
 		_ = os.MkdirAll(dir, 0755)
 		OpenFolder(dir)
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "path": dir})
 	})
 
 	mux.HandleFunc("/api/setup/enable-console", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		if err := EnableATSConsoleInConfig(); err != nil {
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
@@ -1698,6 +1847,10 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/setup/install-plugin", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		if err := InstallBundledTelemetryPlugin(); err != nil {
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
@@ -1711,6 +1864,10 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/setup/open-plugins", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		st := CheckATSSetup()
 		if !st.PluginsDirFound {
@@ -1726,6 +1883,10 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/setup/install-scs-mod", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		dst, err := InstallCompanionSCSMod(time.Now())
 		if err != nil {
@@ -1741,6 +1902,10 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/setup/open-mods", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		modDir := detectATSModDir()
 		_ = os.MkdirAll(modDir, 0755)
@@ -1749,10 +1914,14 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/setup/autostart", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		var req struct {
 			Enable bool `json:"enable"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = decodeBoundedJSON(w, r, &req)
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		if err := SetAutoStartEnabled(req.Enable); err != nil {
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
@@ -1770,6 +1939,10 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/setup/allow-tablet-firewall", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		if err := AllowTabletFirewallRule(tabletLANPort); err != nil {
 			app.mu.Lock()
@@ -1785,6 +1958,10 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/setup/remove-tablet-firewall", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		if err := RemoveTabletFirewallRule(tabletLANPort); err != nil {
 			app.mu.Lock()
@@ -1800,13 +1977,21 @@ func main() {
 	})
 
 	mux.HandleFunc("/api/tunnel/start", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		app.tunnelMgr.StartAsync()
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(app.tunnelMgr.Status())
 	})
 
 	mux.HandleFunc("/api/tunnel/stop", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		app.tunnelMgr.Stop()
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(app.tunnelMgr.Status())
 	})
@@ -1822,12 +2007,16 @@ func main() {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "image/svg+xml")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte(svg))
 	})
 
 	mux.HandleFunc("/api/check-update", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
 		info := FetchLatestGitHubRelease()
 		app.mu.Lock()
 		app.updateInfo = info
@@ -1837,15 +2026,21 @@ func main() {
 			app.addLog(fmt.Sprintf("Up to date (%s).", info.CurrentVersion))
 		}
 		app.mu.Unlock()
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(info)
 	})
 
 	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
+		setSecurityHeaders(w)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 		go func() {
 			app.tunnelMgr.Stop()
+			_ = app.lanServer.SetEnabled(false)
 			time.Sleep(180 * time.Millisecond)
 			RequestAppQuit()
 		}()
@@ -1893,9 +2088,18 @@ func main() {
 	fmt.Println("  In-Game Hotkeys: Ctrl+Shift+M (Menu), Ctrl+Shift+H (Hide HUD)")
 	fmt.Println("==========================================")
 
-	// Serve the optional web dashboard in the background.
+	// Serve the optional local web dashboard with DNS-rebinding & CSRF defenses + full HTTP timeouts.
+	localSrv := &http.Server{
+		Handler:           wrapLocalhostSecurity(mux),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	defer func() { _ = localSrv.Close() }()
 	go func() {
-		if err := http.Serve(ln, mux); err != nil {
+		if err := localSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			fmt.Fprintf(os.Stderr, "Server stopped: %v\n", err)
 		}
 	}()

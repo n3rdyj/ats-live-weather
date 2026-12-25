@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -43,7 +44,9 @@ func ShowUpdatePopup(info UpdateInfo) {
 		uintptr(unsafe.Pointer(titlePtr)),
 		uintptr(mbYesNo|mbIconInformation|mbSetForeground|mbTopMost),
 	)
+	runtime.KeepAlive(bodyPtr)
+	runtime.KeepAlive(titlePtr)
 	if ret == idYes {
-		OpenBrowser(info.DownloadURL)
+		OpenBrowser(ValidateGitHubReleaseURL(info.DownloadURL))
 	}
 }

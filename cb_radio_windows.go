@@ -3,13 +3,16 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -28,6 +31,16 @@ const (
 	sndSync      = 0x0000
 	sndMemory    = 0x0004
 	sndNoDefault = 0x0002
+
+	sapi5StaticScript = `Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+if ($env:ATS_TTS_VOICE) { try { $s.SelectVoice($env:ATS_TTS_VOICE) } catch {} }
+elseif ($env:ATS_TTS_GENDER) { try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::$env:ATS_TTS_GENDER) } catch {} }
+$s.Rate = [int]$env:ATS_TTS_RATE
+$s.Volume = 100
+$s.SetOutputToWaveFile($env:ATS_TTS_WAV)
+$s.Speak($env:ATS_TTS_TEXT)
+$s.Dispose()`
 )
 
 // ListPCVoices returns installed Windows SAPI5 voices (male/female/accents), cached after first lookup.
@@ -41,7 +54,9 @@ func ListPCVoices() []PCVoiceInfo {
 	pcVoicesMu.Unlock()
 
 	ps := `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $i = $_.VoiceInfo; Write-Output ($i.Name + '|' + $i.Culture.Name + '|' + $i.Gender) }`
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps)
 	hideCmdWindow(cmd)
 	out, err := cmd.Output()
 
@@ -70,10 +85,6 @@ func ListPCVoices() []PCVoiceInfo {
 	return list
 }
 
-func escapePSQuote(s string) string {
-	return strings.ReplaceAll(s, "'", "''")
-}
-
 func piperLengthScaleForPersona(persona string) string {
 	switch persona {
 	case "trucker":
@@ -96,7 +107,10 @@ func synthesizeWithPiper(piperExe, onnxPath, jsonPath, text, persona string) ([]
 	_ = tmpFile.Close()
 	defer os.Remove(wavPath)
 
-	cmd := exec.Command(
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(
+		ctx,
 		piperExe,
 		"--model", onnxPath,
 		"--config", jsonPath,
@@ -119,6 +133,19 @@ func synthesizeWithPiper(piperExe, onnxPath, jsonPath, text, persona string) ([]
 	return raw, nil
 }
 
+func validateInstalledPCVoice(want string) string {
+	want = strings.TrimSpace(want)
+	if want == "" {
+		return ""
+	}
+	for _, v := range ListPCVoices() {
+		if v.Name == want {
+			return want
+		}
+	}
+	return ""
+}
+
 func synthesizeWithSAPI5(text string, cfg CBVoiceSettings, wantGender string) ([]byte, error) {
 	tmpFile, err := os.CreateTemp("", "ats_lw_sapi_*.wav")
 	if err != nil {
@@ -138,22 +165,24 @@ func synthesizeWithSAPI5(text string, cfg CBVoiceSettings, wantGender string) ([
 		rate = 2
 	}
 
-	voiceSel := ""
-	if strings.TrimSpace(cfg.PCVoice) != "" {
-		voiceSel = fmt.Sprintf("try { $s.SelectVoice('%s') } catch {}; ", escapePSQuote(cfg.PCVoice))
-	} else if wantGender == "Male" || wantGender == "Female" {
-		voiceSel = fmt.Sprintf("try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::%s) } catch {}; ", wantGender)
+	safeGender := ""
+	if wantGender == "Male" || wantGender == "Female" {
+		safeGender = wantGender
 	}
+	safeVoice := validateInstalledPCVoice(cfg.PCVoice)
 
-	ps := fmt.Sprintf(
-		"Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; %s$s.Rate = %d; $s.Volume = 100; $s.SetOutputToWaveFile('%s'); $s.Speak('%s'); $s.Dispose()",
-		voiceSel,
-		rate,
-		escapePSQuote(wavPath),
-		escapePSQuote(text),
+	// Pass all dynamic parameters strictly via environment variables to a static script block
+	// (zero string interpolation -> completely immune to ASCII or Unicode PowerShell quote injection).
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", sapi5StaticScript)
+	cmd.Env = append(os.Environ(),
+		"ATS_TTS_VOICE="+safeVoice,
+		"ATS_TTS_GENDER="+safeGender,
+		fmt.Sprintf("ATS_TTS_RATE=%d", rate),
+		"ATS_TTS_WAV="+wavPath,
+		"ATS_TTS_TEXT="+text,
 	)
-
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps)
 	hideCmdWindow(cmd)
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("Windows speech synthesis failed: %w", err)
@@ -166,7 +195,7 @@ func synthesizeWithSAPI5(text string, cfg CBVoiceSettings, wantGender string) ([
 }
 
 // SynthesizeCBWav renders a realistic human neural voice (Piper ONNX — auto-downloaded once per voice)
-// with graceful Windows SAPI5 fallback, then applies our real 340-2550 Hz CB walkie-talkie DSP.
+// with graceful Windows SAPI5 fallback, then applies our warm biquad CB walkie-talkie DSP.
 func SynthesizeCBWav(hub *CBAudioHub, text string, cfg CBVoiceSettings) ([]byte, string, error) {
 	text = SanitizeSpeechText(text)
 	if text == "" {
@@ -220,4 +249,5 @@ func PlayWAVOnPC(wav []byte) {
 		0,
 		uintptr(sndMemory|sndSync|sndNoDefault),
 	)
+	runtime.KeepAlive(wav)
 }

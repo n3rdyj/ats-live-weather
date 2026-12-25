@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	AppVersion             = "v2.8.9"
+	AppVersion             = "v2.8.11"
 	GitHubRepoOwner        = "n3rdyj"
 	GitHubRepoName         = "ats-live-weather"
 	GitHubLatestReleaseAPI = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest"
@@ -116,6 +117,19 @@ type githubReleasePayload struct {
 	Draft   bool   `json:"draft"`
 }
 
+// ValidateGitHubReleaseURL ensures an upstream release URL strictly points to this repo over HTTPS.
+func ValidateGitHubReleaseURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "github.com") {
+		return GitHubReleasesPageURL
+	}
+	wantPrefix := "/" + GitHubRepoOwner + "/" + GitHubRepoName + "/"
+	if !strings.HasPrefix(u.Path, wantPrefix) {
+		return GitHubReleasesPageURL
+	}
+	return u.String()
+}
+
 // FetchLatestGitHubRelease queries GitHub's public releases/latest endpoint.
 func FetchLatestGitHubRelease() UpdateInfo {
 	info := UpdateInfo{
@@ -164,7 +178,7 @@ func FetchLatestGitHubRelease() UpdateInfo {
 	}
 	info.Notes = CleanReleaseNotes(rel.Body, 800)
 	if rel.HTMLURL != "" {
-		info.DownloadURL = rel.HTMLURL
+		info.DownloadURL = ValidateGitHubReleaseURL(rel.HTMLURL)
 	}
 	info.Available = IsVersionNewer(AppVersion, rel.TagName)
 	return info

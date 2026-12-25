@@ -433,7 +433,11 @@ func TestSecureTunnelTokenGuardAndHTTPSQR(t *testing.T) {
 		_, _ = w.Write([]byte("ok"))
 	})
 	tm := NewTunnelManager(okHandler, nil)
-	tm.token = generatePairToken()
+	tok, err := generatePairToken()
+	if err != nil || len(tok) < 22 {
+		t.Fatalf("expected 128-bit token (>=22 chars), got %q err=%v", tok, err)
+	}
+	tm.token = tok
 	guarded := tm.WrapWithTokenGuard(okHandler)
 
 	// 1. Missing token -> 403 Forbidden
@@ -724,4 +728,95 @@ func TestTruckVitalsDeliveryBufferAndAlerts(t *testing.T) {
 	if !strings.Contains(merged, "Welcome to Montana") || !strings.Contains(merged, "Winter Weather Advisory") || !strings.Contains(merged, "25 degrees") || strings.Contains(merged, "KMSO") {
 		t.Fatalf("unexpected FormatCombinedCBMessage output: %q", merged)
 	}
+}
+
+func TestSecurityHardeningGuards(t *testing.T) {
+	// 1. ValidateGitHubReleaseURL blocks non-HTTPS, UNC, javascript:, and foreign domains
+	for _, bad := range []string{
+		"javascript:alert(1)",
+		"file:///C:/Windows/System32/calc.exe",
+		`\\attacker\share\evil.exe`,
+		"https://evil.com/n3rdyj/ats-live-weather/releases/latest",
+		"http://github.com/n3rdyj/ats-live-weather/releases/latest",
+	} {
+		if got := ValidateGitHubReleaseURL(bad); got != GitHubReleasesPageURL {
+			t.Fatalf("expected bad URL %q to fall back to safe default, got %q", bad, got)
+		}
+	}
+	good := "https://github.com/n3rdyj/ats-live-weather/releases/tag/v2.8.11"
+	if got := ValidateGitHubReleaseURL(good); got != good {
+		t.Fatalf("expected valid release URL %q to pass, got %q", good, got)
+	}
+
+	// 2. BuildATSExecScript strips CR/LF newlines so untrusted text cannot inject extra console commands
+	script := BuildATSExecScript("Storm\nquit", []string{"g_set_weather 1 f\nquit"})
+	if strings.Contains(script, "\nquit") {
+		t.Fatalf("expected newlines stripped from 0.cfg script, got:\n%s", script)
+	}
+
+	// 3. Localhost DNS-rebinding Host header check & POST/CSRF enforcement
+	protected := wrapLocalhostSecurity(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !requirePostJSON(w, r) {
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// 3a. Non-loopback Host header (DNS rebinding) -> 403
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "http://evil.attacker:48270/api/settings", strings.NewReader(`{}`))
+	req.Header.Set("X-ATS-UI", "1")
+	protected.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-loopback Host header, got %d", rec.Code)
+	}
+
+	// 3b. GET on mutating endpoint -> 405
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "http://127.0.0.1:48270/api/settings", nil)
+	protected.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for GET on mutating endpoint, got %d", rec.Code)
+	}
+
+	// 3c. Cross-origin POST without X-ATS-UI -> 403
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "http://127.0.0.1:48270/api/settings", strings.NewReader(`{}`))
+	req.Header.Set("Origin", "https://evil.example")
+	protected.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin CSRF POST, got %d", rec.Code)
+	}
+
+	// 3d. Legitimate same-origin POST with X-ATS-UI: 1 -> 200 OK
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "http://127.0.0.1:48270/api/settings", strings.NewReader(`{}`))
+	req.Header.Set("X-ATS-UI", "1")
+	req.Header.Set("Origin", "http://127.0.0.1:48270")
+	protected.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for legitimate same-origin POST, got %d", rec.Code)
+	}
+	if rec.Header().Get("Referrer-Policy") != "no-referrer" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("expected security headers to be set, got %v", rec.Header())
+	}
+
+	// 4. snapshotSettingsLocked clones WeatherProfiles map cleanly under concurrent reads/writes
+	app := newAppState(false, true)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 200; i++ {
+			app.mu.Lock()
+			app.settings.WeatherProfiles["snow"] = WeatherProfileRule{WeatherIndex: 1, SkyboxIndex: i % 5}
+			app.mu.Unlock()
+		}
+	}()
+	for i := 0; i < 200; i++ {
+		app.mu.Lock()
+		snap := app.snapshotSettingsLocked()
+		app.mu.Unlock()
+		_ = snap.WeatherProfiles["snow"]
+	}
+	<-done
 }

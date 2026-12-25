@@ -168,7 +168,7 @@
 </head>
 <body>
   <header>
-    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.9</span></h1>
+    <h1>🚛 ATS Live Weather <span id="appVersion" style="font-size:0.85rem;color:var(--muted);font-weight:500;">v2.8.11</span></h1>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="pill">
         <span id="connDot" class="dot"></span>
@@ -191,7 +191,7 @@
           Tip: After downloading, click <strong>Quit App</strong>, replace <code>ATS-Live-Weather.exe</code>, and relaunch so this update notice clears.
         </div>
       </div>
-      <a id="updLink" href="https://github.com/n3rdyj/ats-live-weather/releases/latest" target="_blank" style="text-decoration:none;">
+      <a id="updLink" href="https://github.com/n3rdyj/ats-live-weather/releases/latest" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">
         <button class="primary" style="padding:10px 16px;">Download Update on GitHub &rarr;</button>
       </a>
     </div>
@@ -397,7 +397,7 @@
         <div style="flex:1; min-width:220px;">
           <div id="tunnelHeadline" style="font-weight:700; color:var(--accent); font-size:0.98rem;">Starting Secure HTTPS Tunnel...</div>
           <div id="tunnelUrlRow" style="margin-top:6px; font-family:ui-monospace,monospace; font-size:0.84rem; color:#f8fafc; word-break:break-all; display:none;">
-            <a id="tunnelUrlLink" href="#" target="_blank">--</a>
+            <a id="tunnelUrlLink" href="#" target="_blank" rel="noopener noreferrer">--</a>
           </div>
           <div class="control-sub" style="margin-top:8px;">
             <strong>Protected by Per-Session Token:</strong> Only the device that scans this QR code can connect. Closes automatically when you stop the tunnel or quit the app.
@@ -431,7 +431,7 @@
         <div style="flex:1; min-width:220px;">
           <div style="font-weight:700; color:var(--accent); font-size:0.98rem;">Local Wi-Fi QR Code (Same Subnet)</div>
           <div style="margin-top:6px; font-family:ui-monospace,monospace; font-size:0.9rem; color:#f8fafc; word-break:break-all;">
-            <a id="tabletUrlLink" href="#" target="_blank">--</a>
+            <a id="tabletUrlLink" href="#" target="_blank" rel="noopener noreferrer">--</a>
           </div>
           <div id="tabletAltUrls" class="control-sub" style="margin-top:4px; display:none;"></div>
           <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
@@ -575,7 +575,7 @@ let profilesRendered = false;
 async function postJSON(url, body) {
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-ATS-UI': '1' },
     body: JSON.stringify(body || {})
   });
   return res.json();
@@ -756,7 +756,10 @@ async function refresh() {
       document.getElementById('updVersion').textContent = upd.latestVersion || '';
       document.getElementById('updCurrent').textContent = upd.currentVersion || st.version || '';
       document.getElementById('updNotes').textContent = upd.notes || '';
-      document.getElementById('updLink').href = upd.downloadUrl || 'https://github.com/n3rdyj/ats-live-weather/releases/latest';
+      const safeUpdUrl = (typeof upd.downloadUrl === 'string' && upd.downloadUrl.startsWith('https://github.com/n3rdyj/ats-live-weather/'))
+        ? upd.downloadUrl
+        : 'https://github.com/n3rdyj/ats-live-weather/releases/latest';
+      document.getElementById('updLink').href = safeUpdUrl;
     } else {
       uBanner.style.display = 'none';
     }
@@ -921,7 +924,10 @@ async function refresh() {
       }
       const dlSub = document.getElementById('cbDlSub');
       if (st.cbAudio && st.cbAudio.downloading && st.cbAudio.status) {
-        dlSub.innerHTML = `<span class="badge-warn">⬇️ ${st.cbAudio.status}</span>`;
+        const sp = document.createElement('span');
+        sp.className = 'badge-warn';
+        sp.textContent = '⬇️ ' + st.cbAudio.status;
+        dlSub.replaceChildren(sp);
       } else {
         dlSub.innerHTML = '9 HD/natural male, female &amp; UK/Scottish voices — plus drop any custom Piper <code>.onnx</code> + <code>.onnx.json</code> voice into <code>voices/models/</code> to auto-load it!';
       }
@@ -946,13 +952,31 @@ async function refresh() {
     const dllDetail = document.getElementById('dllDetail');
     const dllInstallBtn = document.getElementById('dllInstallBtn');
     if (s.telemetryPluginOk) {
-      dllDetail.innerHTML = `<span class="badge-ok">Installed!</span> Found in ${s.pluginsDir}`;
+      const okSpan = document.createElement('span');
+      okSpan.className = 'badge-ok';
+      okSpan.textContent = 'Installed!';
+      dllDetail.replaceChildren(okSpan, document.createTextNode(' Found in ' + (s.pluginsDir || 'ATS plugins folder')));
       dllInstallBtn.style.display = 'none';
     } else if (s.bundledDllPresent && s.pluginsDirFound) {
       dllDetail.innerHTML = `<span class="badge-warn">Ready to Install</span> — Found plugin beside app! Click 1-Click Install.`;
       dllInstallBtn.style.display = 'inline-block';
     } else {
-      dllDetail.innerHTML = `<span class="badge-warn">Not Installed</span> — Download from <a href="${s.telemetryPluginUrl}" target="_blank">scs-sdk-plugin releases</a> and put it in ATS's plugins folder (or beside this .exe).`;
+      const wSpan = document.createElement('span');
+      wSpan.className = 'badge-warn';
+      wSpan.textContent = 'Not Installed';
+      const a = document.createElement('a');
+      a.href = (typeof s.telemetryPluginUrl === 'string' && s.telemetryPluginUrl.startsWith('https://'))
+        ? s.telemetryPluginUrl
+        : 'https://github.com/RenCloud/scs-sdk-plugin/releases';
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = 'scs-sdk-plugin releases';
+      dllDetail.replaceChildren(
+        wSpan,
+        document.createTextNode(' — Download from '),
+        a,
+        document.createTextNode(" and put it in ATS's plugins folder (or beside this .exe).")
+      );
       dllInstallBtn.style.display = 'none';
     }
 
@@ -964,7 +988,12 @@ async function refresh() {
     }
 
     const logBox = document.getElementById('logBox');
-    logBox.innerHTML = (st.logs || []).map(l => `<div class="log-line">${l}</div>`).join('');
+    logBox.replaceChildren(...(st.logs || []).map(l => {
+      const d = document.createElement('div');
+      d.className = 'log-line';
+      d.textContent = l;
+      return d;
+    }));
 
     const pending = st.pendingCommands || [];
     const pendingAuto = st.pendingAutoReason || '';

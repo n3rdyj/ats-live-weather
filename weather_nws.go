@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	_ "time/tzdata" // Embed IANA timezones so Windows resolves America/* DST natively
@@ -48,7 +49,7 @@ func FetchNWSActiveAlerts(lat, lon float64) []WeatherAlert {
 		return nil
 	}
 	var parsed nwsAlertsResp
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(&parsed); err != nil {
 		return nil
 	}
 	seen := map[string]bool{}
@@ -71,22 +72,23 @@ func FetchNWSActiveAlerts(lat, lon float64) []WeatherAlert {
 	return out
 }
 
+var usStateNames = map[string]string{
+	"AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
+	"CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia",
+	"HI": "Hawaii", "ID": "Idaho", "IL": "Illinois", "IN": "Indiana", "IA": "Iowa",
+	"KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana", "ME": "Maine", "MD": "Maryland",
+	"MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota", "MS": "Mississippi", "MO": "Missouri",
+	"MT": "Montana", "NE": "Nebraska", "NV": "Nevada", "NH": "New Hampshire", "NJ": "New Jersey",
+	"NM": "New Mexico", "NY": "New York", "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio",
+	"OK": "Oklahoma", "OR": "Oregon", "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina",
+	"SD": "South Dakota", "TN": "Tennessee", "TX": "Texas", "UT": "Utah", "VT": "Vermont",
+	"VA": "Virginia", "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
+	"DC": "Washington D C",
+}
+
 // USStateFullName expands a 2-letter US state abbreviation for natural CB radio state-line callouts.
 func USStateFullName(abbr string) string {
-	names := map[string]string{
-		"AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
-		"CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia",
-		"HI": "Hawaii", "ID": "Idaho", "IL": "Illinois", "IN": "Indiana", "IA": "Iowa",
-		"KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana", "ME": "Maine", "MD": "Maryland",
-		"MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota", "MS": "Mississippi", "MO": "Missouri",
-		"MT": "Montana", "NE": "Nebraska", "NV": "Nevada", "NH": "New Hampshire", "NJ": "New Jersey",
-		"NM": "New Mexico", "NY": "New York", "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio",
-		"OK": "Oklahoma", "OR": "Oregon", "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina",
-		"SD": "South Dakota", "TN": "Tennessee", "TX": "Texas", "UT": "Utah", "VT": "Vermont",
-		"VA": "Virginia", "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
-		"DC": "Washington D C",
-	}
-	if full, ok := names[strings.ToUpper(strings.TrimSpace(abbr))]; ok {
+	if full, ok := usStateNames[strings.ToUpper(strings.TrimSpace(abbr))]; ok {
 		return full
 	}
 	return strings.TrimSpace(abbr)
@@ -668,6 +670,10 @@ func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (
 		return nil, fmt.Errorf("no NWS observation stations for (%.3f, %.3f)", lat, lon)
 	}
 
+	if !strings.HasPrefix(pts.Properties.ObservationStations, "https://api.weather.gov/") {
+		return nil, fmt.Errorf("unexpected NWS stations URL host")
+	}
+
 	var stations nwsStationsResp
 	if err := nwsGetJSON(pts.Properties.ObservationStations+"?limit=25", &stations); err != nil {
 		return nil, err
@@ -706,7 +712,7 @@ func FetchNWSWeather(lat, lon float64, profiles map[string]WeatherProfileRule) (
 		for _, feat := range list {
 			id := strings.TrimSpace(feat.Properties.StationIdentifier)
 			var candidate nwsObservationResp
-			obsURL := fmt.Sprintf("https://api.weather.gov/stations/%s/observations/latest", id)
+			obsURL := fmt.Sprintf("https://api.weather.gov/stations/%s/observations/latest", url.PathEscape(id))
 			if err := nwsGetJSON(obsURL, &candidate); err != nil {
 				continue
 			}

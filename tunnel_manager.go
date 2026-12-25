@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -59,10 +59,12 @@ func NewTunnelManager(tabletOnlyHandler http.Handler, onLog func(string)) *Tunne
 	}
 }
 
-func generatePairToken() string {
-	b := make([]byte, 10) // 80-bit cryptographic secret (20 hex chars) — guarantees QR Version <= 6
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+func generatePairToken() (string, error) {
+	b := make([]byte, 16) // True 128-bit cryptographic secret (22 URL-safe chars — fits QR Version <= 6!)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("crypto/rand failed: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 func (tm *TunnelManager) logf(format string, args ...any) {
@@ -188,11 +190,15 @@ func ensureCloudflaredBinary() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot write %s: %w", localPath, err)
 	}
-	// Cap download at 80 MB for safety
-	n, err := io.Copy(f, io.LimitReader(resp.Body, 80*1024*1024))
+	// Cap download at 80 MB for safety (read +1 byte to detect truncation/overflow)
+	const maxCloudflaredBytes int64 = 80 * 1024 * 1024
+	n, err := io.Copy(f, io.LimitReader(resp.Body, maxCloudflaredBytes+1))
 	closeErr := f.Close()
-	if err != nil || closeErr != nil || n < 5*1024*1024 {
+	if err != nil || closeErr != nil || n < 5*1024*1024 || n > maxCloudflaredBytes {
 		_ = os.Remove(tmpPath)
+		if n > maxCloudflaredBytes {
+			return "", fmt.Errorf("cloudflared download exceeded safety cap (%d bytes)", n)
+		}
 		return "", fmt.Errorf("incomplete cloudflared download (%d bytes)", n)
 	}
 	if err := os.Rename(tmpPath, localPath); err != nil {
@@ -210,10 +216,16 @@ func (tm *TunnelManager) StartAsync() {
 		tm.mu.Unlock()
 		return
 	}
+	tok, tokErr := generatePairToken()
+	if tokErr != nil {
+		tm.mu.Unlock()
+		tm.setError(tokErr)
+		return
+	}
 	tm.state = "downloading"
 	tm.lastErr = ""
 	tm.publicURL = ""
-	tm.token = generatePairToken()
+	tm.token = tok
 	tm.mu.Unlock()
 
 	go func() {
@@ -248,6 +260,10 @@ func (tm *TunnelManager) StartAsync() {
 		srv := &http.Server{
 			Handler:           tm.WrapWithTokenGuard(tm.handler),
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    1 << 20,
 		}
 		go func() { _ = srv.Serve(ln) }()
 
@@ -269,9 +285,10 @@ func (tm *TunnelManager) StartAsync() {
 
 		tm.mu.Lock()
 		if tm.state == "off" {
-			// User cancelled while starting
+			// User cancelled while starting — kill and reap child cleanly
 			tm.mu.Unlock()
 			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
 			_ = srv.Close()
 			return
 		}
@@ -311,6 +328,7 @@ func (tm *TunnelManager) StartAsync() {
 			tm.logf("Secure HTTPS Tunnel ready (works across any VLAN/5G): %s/tablet", pubURL)
 		case <-time.After(25 * time.Second):
 			tm.Stop()
+			_ = cmd.Wait()
 			tm.setError(fmt.Errorf("timed out waiting for Cloudflare Quick Tunnel URL — check internet connection"))
 			return
 		}

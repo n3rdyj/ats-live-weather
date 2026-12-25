@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -41,6 +42,7 @@ func IsAutoStartEnabled() bool {
 		uintptr(keyRead),
 		uintptr(unsafe.Pointer(&hKey)),
 	)
+	runtime.KeepAlive(subKeyPtr)
 	if r != 0 {
 		return false
 	}
@@ -57,6 +59,7 @@ func IsAutoStartEnabled() bool {
 		0,
 		uintptr(unsafe.Pointer(&dataSize)),
 	)
+	runtime.KeepAlive(valPtr)
 	return q == 0 && dataSize > 2
 }
 
@@ -74,6 +77,7 @@ func SetAutoStartEnabled(enable bool) error {
 		uintptr(keySetValue),
 		uintptr(unsafe.Pointer(&hKey)),
 	)
+	runtime.KeepAlive(subKeyPtr)
 	if r != 0 {
 		return fmt.Errorf("failed to open Windows startup registry key (code %d)", r)
 	}
@@ -86,6 +90,7 @@ func SetAutoStartEnabled(enable bool) error {
 
 	if !enable {
 		d, _, _ := procRegDeleteValueW.Call(hKey, uintptr(unsafe.Pointer(valPtr)))
+		runtime.KeepAlive(valPtr)
 		// ERROR_FILE_NOT_FOUND (2) is fine when already removed
 		if d != 0 && d != 2 {
 			return fmt.Errorf("failed to remove startup entry (code %d)", d)
@@ -110,6 +115,8 @@ func SetAutoStartEnabled(enable bool) error {
 		uintptr(unsafe.Pointer(&quoted[0])),
 		uintptr(byteLen),
 	)
+	runtime.KeepAlive(valPtr)
+	runtime.KeepAlive(quoted)
 	if s != 0 {
 		return fmt.Errorf("failed to save Windows startup entry (code %d)", s)
 	}

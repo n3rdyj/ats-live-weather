@@ -4,9 +4,9 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -257,12 +257,15 @@ type desktopOverlay struct {
 	buttons       []hudButton
 }
 
-var globalOverlay *desktopOverlay
+var (
+	globalOverlay *desktopOverlay
+	overlayHwnd   atomic.Uintptr
+)
 
 // RequestAppQuit cleanly shuts down the Win32 tray + overlay message loop.
 func RequestAppQuit() {
-	if globalOverlay != nil && globalOverlay.hwnd != 0 {
-		procPostMessageW.Call(globalOverlay.hwnd, wmRequestQuit, 0, 0)
+	if hwnd := overlayHwnd.Load(); hwnd != 0 {
+		procPostMessageW.Call(hwnd, wmRequestQuit, 0, 0)
 	}
 }
 
@@ -703,6 +706,7 @@ func drawText(hdc uintptr, font uintptr, color uint32, text string, r winRect, f
 	procSetTextColor.Call(hdc, uintptr(color))
 	ptr, _ := syscall.UTF16PtrFromString(text)
 	procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(ptr)), ^uintptr(0), uintptr(unsafe.Pointer(&r)), uintptr(flags))
+	runtime.KeepAlive(ptr)
 	procSelectObject.Call(hdc, oldFont)
 }
 
@@ -1255,9 +1259,10 @@ func overlayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			uID:    1,
 		}
 		procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
+		runtime.KeepAlive(&nid)
+		overlayHwnd.Store(0)
 		o.destroyFonts()
 		procPostQuitMessage.Call(0)
-		os.Exit(0)
 		return 0
 	}
 
@@ -1307,9 +1312,13 @@ func RunDesktopUI(app *AppState, dashboardURL string) {
 		0, 0, hInst, 0,
 	)
 	if hwnd == 0 {
+		o.destroyFonts()
 		return
 	}
 	o.hwnd = hwnd
+	overlayHwnd.Store(hwnd)
+	runtime.KeepAlive(className)
+	runtime.KeepAlive(winTitle)
 
 	// Semi-transparent dark glass look (222/255 alpha ~ 87%)
 	procSetLayeredWindowAttrs.Call(hwnd, 0, 222, lwaAlpha)

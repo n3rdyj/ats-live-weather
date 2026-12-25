@@ -1,4 +1,4 @@
-# ATS Live Weather v2.8.9
+# ATS Live Weather v2.8.11
 
 Live real-world GPS weather, seasonal daylight, CB radio weather co-pilot, and a phone/tablet Trucker Dash for **American Truck Simulator**.
 

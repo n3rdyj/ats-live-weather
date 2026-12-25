@@ -489,10 +489,21 @@ func SendATSConsoleBatch(summary string, cmds []string, autoFocus bool, heavyTex
 	return nil
 }
 
-func OpenBrowser(url string) {
-	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+func OpenBrowser(rawURL string) {
+	trimmed := strings.TrimSpace(rawURL)
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") {
+		return
+	}
+	cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", trimmed)
+	if err := cmd.Start(); err == nil {
+		go func() { _ = cmd.Wait() }()
+	}
 }
 
 func OpenFolder(path string) {
-	_ = exec.Command("explorer", path).Start()
+	cmd := exec.Command("explorer", path)
+	if err := cmd.Start(); err == nil {
+		go func() { _ = cmd.Wait() }()
+	}
 }

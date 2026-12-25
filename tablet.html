@@ -11,7 +11,7 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.svg">
 <title>ATS Live Weather — GPS Radar &amp; HUD</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <style>
   :root {
     --bg: #0b1220;
@@ -1004,7 +1004,7 @@
   </div>
 </div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script>
 let state = null;
 let map = null;
@@ -1421,7 +1421,9 @@ async function loadLiveRadarFrames() {
     const res = await fetch('https://api.rainviewer.com/public/weather-maps.json');
     if (res.ok) {
       const data = await res.json();
-      const host = data.host || 'https://tilecache.rainviewer.com';
+      const host = (typeof data.host === 'string' && data.host.startsWith('https://'))
+        ? data.host
+        : 'https://tilecache.rainviewer.com';
       const past = (data.radar && data.radar.past) ? data.radar.past : [];
       const recent = past.slice(-5);
       const nowSec = Math.floor(Date.now() / 1000);
@@ -1549,7 +1551,7 @@ function initMap() {
   });
 
   setInterval(() => {
-    if (!radarOn || radarLayers.length === 0) return;
+    if (document.hidden || !radarOn || radarLayers.length === 0) return;
     if (radarAnimating) {
       radarIdx = (radarIdx + 1) % radarLayers.length;
     } else {
@@ -1660,8 +1662,11 @@ function updateRouteOverlay(route) {
     if (route.hasDestWx) tipParts.push(`${route.destIcon || ''} ${Math.round(route.destTempF)}°F ${route.destDesc || ''}`.trim());
     if (route.destCompany) tipParts.push(route.destCompany);
     if (route.routeMiles > 0) tipParts.push(fmtMiles(route.routeMiles));
+    // Pass DOM node with textContent (guards against Leaflet CVE-2025-69993 HTML injection)
+    const tipEl = document.createElement('span');
+    tipEl.textContent = tipParts.join(' • ');
     destMarker = L.marker([route.destLat, route.destLon], { icon: makeDestIcon(), zIndexOffset: 480 })
-      .bindTooltip(tipParts.join(' • '), { direction: 'top', offset: [0, -28] })
+      .bindTooltip(tipEl, { direction: 'top', offset: [0, -28] })
       .addTo(map);
   }
 }
@@ -1716,19 +1721,22 @@ function toggleAnim() {
   updateMapButtons();
 }
 
-// Preserve optional secure-tunnel pairing token across API calls & reloads
+// Preserve optional secure-tunnel pairing token in sessionStorage and scrub ?k= from the URL bar!
 const urlParams = new URLSearchParams(window.location.search);
 let pairToken = urlParams.get('k') || '';
 try {
   if (pairToken) {
     sessionStorage.setItem('ats_lw_pair_k', pairToken);
+    if (window.history && typeof window.history.replaceState === 'function') {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
   } else {
     pairToken = sessionStorage.getItem('ats_lw_pair_k') || '';
   }
 } catch (e) {}
 
 function authHeaders(extra) {
-  const h = Object.assign({}, extra || {});
+  const h = Object.assign({ 'X-ATS-UI': '1' }, extra || {});
   if (pairToken) h['X-ATS-Pair'] = pairToken;
   return h;
 }
@@ -1837,7 +1845,12 @@ function fmtAtsClock(mins) {
   return `${h12}:${mm} ${ampm}`;
 }
 
+let lastTruckHdg = -999;
+let refreshInFlight = false;
+
 async function refresh() {
+  if (refreshInFlight) return;
+  refreshInFlight = true;
   try {
     const res = await fetch('/api/status', { headers: authHeaders() });
     if (res.status === 403) {
@@ -2139,9 +2152,19 @@ async function refresh() {
       if (map && (st.lat !== 0 || st.lon !== 0)) {
         if (!truckMarker) {
           truckMarker = L.marker([st.lat, st.lon], { icon: makeTruckIcon(hdg), zIndexOffset: 500 }).addTo(map);
+          lastTruckHdg = hdg;
         } else {
           truckMarker.setLatLng([st.lat, st.lon]);
-          truckMarker.setIcon(makeTruckIcon(hdg));
+          if (Math.abs(hdg - lastTruckHdg) >= 1) {
+            lastTruckHdg = hdg;
+            const iconEl = truckMarker.getElement();
+            const svgEl = iconEl ? iconEl.querySelector('svg') : null;
+            if (svgEl) {
+              svgEl.style.transform = `rotate(${Math.round(hdg)}deg)`;
+            } else {
+              truckMarker.setIcon(makeTruckIcon(hdg));
+            }
+          }
         }
         if (!hasCenteredOnce) {
           map.setView([st.lat, st.lon], 9, { animate: false });
@@ -2190,11 +2213,16 @@ async function refresh() {
   } catch (e) {
     document.getElementById('connDot').className = 'dot';
     document.getElementById('connStatus').textContent = 'Reconnecting...';
+  } finally {
+    refreshInFlight = false;
   }
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') requestWakeLock();
+  if (document.visibilityState === 'visible') {
+    requestWakeLock();
+    refresh();
+  }
 });
 
 loadNeuralVoices(false);
@@ -2203,7 +2231,7 @@ initMap();
 updateMapButtons();
 requestWakeLock();
 refresh();
-setInterval(refresh, 1500);
+setInterval(() => { if (!document.hidden) refresh(); }, 1500);
 </script>
 </body>
 </html>

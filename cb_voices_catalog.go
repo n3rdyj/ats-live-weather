@@ -327,12 +327,15 @@ func downloadFileAtomic(urlStr, dstPath string, minBytes int64, maxBytes int64) 
 	if err != nil {
 		return err
 	}
-	n, copyErr := io.Copy(f, io.LimitReader(resp.Body, maxBytes))
+	n, copyErr := io.Copy(f, io.LimitReader(resp.Body, maxBytes+1))
 	closeErr := f.Close()
-	if copyErr != nil || closeErr != nil || n < minBytes {
+	if copyErr != nil || closeErr != nil || n < minBytes || n > maxBytes {
 		_ = os.Remove(tmp)
 		if copyErr != nil {
 			return copyErr
+		}
+		if n > maxBytes {
+			return fmt.Errorf("download exceeded safety cap (%d > %d bytes)", n, maxBytes)
 		}
 		return fmt.Errorf("incomplete download (%d bytes)", n)
 	}
@@ -350,6 +353,8 @@ func extractZipSafe(zipPath, destDir string) error {
 	}
 	defer zr.Close()
 
+	const maxTotalExtractBytes int64 = 250 * 1024 * 1024
+	var totalExtracted int64
 	cleanDest := filepath.Clean(destDir) + string(os.PathSeparator)
 	for _, f := range zr.File {
 		target := filepath.Join(destDir, f.Name)
@@ -370,19 +375,33 @@ func extractZipSafe(zipPath, destDir string) error {
 		if err != nil {
 			return err
 		}
-		out, err := os.OpenFile(cleanTarget, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode())
+		mode := os.FileMode(0644)
+		if strings.HasSuffix(strings.ToLower(cleanTarget), ".exe") || strings.HasSuffix(strings.ToLower(cleanTarget), ".dll") {
+			mode = 0755
+		}
+		out, err := os.OpenFile(cleanTarget, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 		if err != nil {
 			rc.Close()
 			return err
 		}
-		_, copyErr := io.Copy(out, rc)
+		remain := maxTotalExtractBytes - totalExtracted
+		if remain <= 0 {
+			out.Close()
+			rc.Close()
+			return fmt.Errorf("zip extraction exceeded %d MB safety limit", maxTotalExtractBytes/(1024*1024))
+		}
+		n, copyErr := io.Copy(out, io.LimitReader(rc, remain+1))
 		closeErr := out.Close()
 		rc.Close()
+		totalExtracted += n
 		if copyErr != nil {
 			return copyErr
 		}
 		if closeErr != nil {
 			return closeErr
+		}
+		if totalExtracted > maxTotalExtractBytes {
+			return fmt.Errorf("zip extraction exceeded %d MB safety limit", maxTotalExtractBytes/(1024*1024))
 		}
 	}
 	return nil

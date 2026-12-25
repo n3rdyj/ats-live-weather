@@ -4,6 +4,9 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -13,9 +16,17 @@ var (
 	procShellExecuteW = shell32FW.NewProc("ShellExecuteW")
 )
 
+func systemNetshPath() string {
+	sysRoot := os.Getenv("SystemRoot")
+	if sysRoot == "" {
+		sysRoot = `C:\Windows`
+	}
+	return filepath.Join(sysRoot, "System32", "netsh.exe")
+}
+
 func runElevatedNetsh(paramsStr string) error {
 	verb, _ := syscall.UTF16PtrFromString("runas")
-	file, _ := syscall.UTF16PtrFromString("netsh.exe")
+	file, _ := syscall.UTF16PtrFromString(systemNetshPath())
 	params, _ := syscall.UTF16PtrFromString(paramsStr)
 
 	ret, _, _ := procShellExecuteW.Call(
@@ -26,6 +37,9 @@ func runElevatedNetsh(paramsStr string) error {
 		0,
 		0, // SW_HIDE
 	)
+	runtime.KeepAlive(verb)
+	runtime.KeepAlive(file)
+	runtime.KeepAlive(params)
 	if ret <= 32 {
 		return fmt.Errorf("Windows UAC prompt was cancelled or declined (code %d)", ret)
 	}

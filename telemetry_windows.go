@@ -3,6 +3,7 @@
 package main
 
 import (
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -19,6 +20,7 @@ var (
 	procMapViewOfFile = kernel32.NewProc("MapViewOfFile")
 	procUnmapViewFile = kernel32.NewProc("UnmapViewOfFile")
 	procCloseHandle   = kernel32.NewProc("CloseHandle")
+	procRtlMoveMemory = kernel32.NewProc("RtlMoveMemory")
 
 	// Pre-allocated once at startup so polling telemetry allocates zero heap memory.
 	mmfNameUTF16, _ = syscall.UTF16PtrFromString(`Local\SCSTelemetry`)
@@ -37,6 +39,7 @@ func ReadLiveSCSTelemetry() TelemetryFrame {
 		0,
 		uintptr(unsafe.Pointer(mmfNameUTF16)),
 	)
+	runtime.KeepAlive(mmfNameUTF16)
 	if handle == 0 {
 		return TelemetryFrame{}
 	}
@@ -55,8 +58,12 @@ func ReadLiveSCSTelemetry() TelemetryFrame {
 	defer procUnmapViewFile.Call(addr)
 
 	mmfBufMu.Lock()
-	src := unsafe.Slice((*byte)(unsafe.Pointer(addr)), mmfReadSize)
-	copy(mmfReadBuf[:], src)
+	procRtlMoveMemory.Call(
+		uintptr(unsafe.Pointer(&mmfReadBuf[0])),
+		addr,
+		uintptr(mmfReadSize),
+	)
+	runtime.KeepAlive(&mmfReadBuf)
 	frame := ParseSCSTelemetryBytes(mmfReadBuf[:])
 	mmfBufMu.Unlock()
 

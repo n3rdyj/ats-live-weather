@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -282,8 +283,12 @@ func (rm *RouteManager) geocodeCity(city string, truckLat, truckLon, routeDistKm
 		if err != nil {
 			continue
 		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			continue
+		}
 		var raw []nominatimPlace
-		decErr := json.NewDecoder(resp.Body).Decode(&raw)
+		decErr := json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(&raw)
 		resp.Body.Close()
 		if decErr != nil || len(raw) == 0 {
 			continue
@@ -332,7 +337,7 @@ func (rm *RouteManager) fetchOSRMRoute(lat1, lon1, lat2, lon2 float64) ([][2]flo
 			} `json:"geometry"`
 		} `json:"routes"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil || len(parsed.Routes) == 0 {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(&parsed); err != nil || len(parsed.Routes) == 0 {
 		return nil, false
 	}
 	coords := parsed.Routes[0].Geometry.Coordinates

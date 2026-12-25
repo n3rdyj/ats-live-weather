@@ -236,10 +236,14 @@ func CheckATSSetup() SetupStatus {
 	return st
 }
 
+var (
+	rePatchDeveloper = regexp.MustCompile(`(?m)^(\s*uset\s+g_developer\s+)"[^"]*"`)
+	rePatchConsole   = regexp.MustCompile(`(?m)^(\s*uset\s+g_console\s+)"[^"]*"`)
+)
+
 // PatchConfigText enables g_developer "1" and g_console "1" in ATS config.cfg content.
 func PatchConfigText(content string) string {
-	patchKey := func(text, key string) string {
-		re := regexp.MustCompile(fmt.Sprintf(`(?m)^(\s*uset\s+%s\s+)"[^"]*"`, key))
+	patchKey := func(text string, re *regexp.Regexp, key string) string {
 		if re.MatchString(text) {
 			return re.ReplaceAllString(text, `${1}"1"`)
 		}
@@ -248,8 +252,8 @@ func PatchConfigText(content string) string {
 		}
 		return text + fmt.Sprintf("uset %s \"1\"\n", key)
 	}
-	out := patchKey(content, "g_developer")
-	out = patchKey(out, "g_console")
+	out := patchKey(content, rePatchDeveloper, "g_developer")
+	out = patchKey(out, rePatchConsole, "g_console")
 	return out
 }
 

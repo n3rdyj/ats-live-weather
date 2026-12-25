@@ -15,11 +15,13 @@ const tabletLANPort = 8766
 // LANServerManager manages an opt-in local Wi-Fi HTTP listener on :8766 for tablets/phones.
 // When TabletMode is OFF (default), zero LAN sockets are opened and zero firewall prompts occur.
 type LANServerManager struct {
-	mu      sync.Mutex
-	handler http.Handler
-	server  *http.Server
-	running bool
-	lastErr string
+	mu          sync.Mutex
+	handler     http.Handler
+	server      *http.Server
+	running     bool
+	lastErr     string
+	cachedIPs   []string
+	cachedIPsAt time.Time
 }
 
 func NewLANServerManager(handler http.Handler) *LANServerManager {
@@ -42,10 +44,15 @@ func (m *LANServerManager) SetEnabled(enable bool) error {
 		srv := &http.Server{
 			Handler:           m.handler,
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    1 << 20,
 		}
 		m.server = srv
 		m.running = true
 		m.lastErr = ""
+		m.cachedIPsAt = time.Time{} // Refresh IPs on enable
 		go func() {
 			_ = srv.Serve(ln)
 			m.mu.Lock()
@@ -84,9 +91,18 @@ func (m *LANServerManager) Info(enabled bool, localBaseURL string) TabletInfo {
 	m.mu.Lock()
 	running := m.running
 	lastErr := m.lastErr
+	ips := append([]string(nil), m.cachedIPs...)
+	needRefresh := m.cachedIPsAt.IsZero() || time.Since(m.cachedIPsAt) > 30*time.Second
 	m.mu.Unlock()
 
-	ips := DetectLANIPv4s()
+	if needRefresh {
+		fresh := DetectLANIPv4s()
+		m.mu.Lock()
+		m.cachedIPs = fresh
+		m.cachedIPsAt = time.Now()
+		m.mu.Unlock()
+		ips = fresh
+	}
 	var urls []string
 	for _, ip := range ips {
 		urls = append(urls, fmt.Sprintf("http://%s:%d/tablet", ip, tabletLANPort))
