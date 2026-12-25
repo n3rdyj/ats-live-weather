@@ -714,4 +714,14 @@ func TestTruckVitalsDeliveryBufferAndAlerts(t *testing.T) {
 	if !strings.Contains(alertMsg, "priority alert") || !strings.Contains(alertMsg, "High-Profile Crosswind Advisory") || strings.Contains(alertMsg, "KCYS") {
 		t.Fatalf("unexpected alert CB message: %q", alertMsg)
 	}
+
+	// 3. Speech sanitizer & merged fast-travel callout (prevents Piper VITS vowel stretching & 3x repeats)
+	sanitized := SanitizeSpeechText("Missoula, MT — Fog/Mist")
+	if !strings.Contains(sanitized, "Montana") || strings.Contains(sanitized, "/") {
+		t.Fatalf("unexpected SanitizeSpeechText output: %q", sanitized)
+	}
+	merged := FormatCombinedCBMessage("trucker", "Missoula, MT (KMSO)", "Mostly Cloudy", "MT", "Winter Weather Advisory", 25.0, false)
+	if !strings.Contains(merged, "Welcome to Montana") || !strings.Contains(merged, "Winter Weather Advisory") || !strings.Contains(merged, "25 degrees") || strings.Contains(merged, "KMSO") {
+		t.Fatalf("unexpected FormatCombinedCBMessage output: %q", merged)
+	}
 }

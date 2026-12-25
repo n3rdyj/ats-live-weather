@@ -49,15 +49,48 @@ type PCVoiceInfo struct {
 	Gender  string `json:"gender"`
 }
 
+// SanitizeSpeechText cleans abbreviations and punctuation before neural TTS so Piper VITS
+// never stumbles on slashes ("Fog/Mist") or 2-letter state codes (", MT") and stretches vowels.
+func SanitizeSpeechText(text string) string {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, " / ", " and ")
+	s = strings.ReplaceAll(s, "/", " and ")
+	s = strings.ReplaceAll(s, "  ", " ")
+	// Expand ", XX" US state abbreviations into full spoken state names
+	parts := strings.Split(s, ", ")
+	for i := 1; i < len(parts); i++ {
+		seg := parts[i]
+		if len(seg) >= 2 {
+			code := seg[:2]
+			nextOK := len(seg) == 2 || seg[2] == ' ' || seg[2] == '.' || seg[2] == ',' || seg[2] == '!' || seg[2] == '?'
+			if nextOK && code == strings.ToUpper(code) {
+				if full := USStateFullName(code); full != "" {
+					parts[i] = full + seg[2:]
+				}
+			}
+		}
+	}
+	s = strings.Join(parts, ", ")
+	for strings.Contains(s, "  ") {
+		s = strings.ReplaceAll(s, "  ", " ")
+	}
+	return strings.TrimSpace(s)
+}
+
 // FormatCBMessage builds a CB-radio or navigator weather/trip callout matching the chosen persona.
 func FormatCBMessage(kind, persona, city, desc, dest string, tempF float64, icy bool, miles int) string {
 	cleanCity := strings.TrimSpace(city)
 	if idx := strings.LastIndex(cleanCity, " ("); idx > 0 && strings.HasSuffix(cleanCity, ")") {
 		cleanCity = strings.TrimSpace(cleanCity[:idx])
 	}
+	cleanCity = SanitizeSpeechText(cleanCity)
 	if cleanCity == "" {
 		cleanCity = "your route"
 	}
+	desc = SanitizeSpeechText(desc)
 	if desc == "" {
 		desc = "changing weather"
 	}
@@ -133,6 +166,52 @@ func FormatCBMessage(kind, persona, city, desc, dest string, tempF float64, icy 
 	default:
 		return fmt.Sprintf("Breaker 1 9, radio check near %s. %s, %s. Over.", cleanCity, desc, tempStr)
 	}
+}
+
+// FormatCombinedCBMessage merges simultaneous fast-travel / border-crossing events (e.g. State Line +
+// NOAA Advisory + New Weather) into a single crisp radio transmission so voices never collide or repeat.
+func FormatCombinedCBMessage(persona, city, desc, stateCode, alertTitle string, tempF float64, icy bool) string {
+	cleanCity := strings.TrimSpace(city)
+	if idx := strings.LastIndex(cleanCity, " ("); idx > 0 && strings.HasSuffix(cleanCity, ")") {
+		cleanCity = strings.TrimSpace(cleanCity[:idx])
+	}
+	cleanCity = SanitizeSpeechText(cleanCity)
+	if cleanCity == "" {
+		cleanCity = "your route"
+	}
+	desc = SanitizeSpeechText(desc)
+	if desc == "" {
+		desc = "changing weather"
+	}
+	tempStr := fmt.Sprintf("%.0f degrees", math.Round(tempF))
+	stateFull := USStateFullName(stateCode)
+
+	var parts []string
+	if stateFull != "" {
+		switch persona {
+		case "trucker":
+			parts = append(parts, fmt.Sprintf("Welcome to %s, driver.", stateFull))
+		case "copilot":
+			parts = append(parts, fmt.Sprintf("Now entering %s.", stateFull))
+		default:
+			parts = append(parts, fmt.Sprintf("State line check in, welcome to %s.", stateFull))
+		}
+	}
+	if alertTitle != "" {
+		parts = append(parts, fmt.Sprintf("Heads up, %s in effect near %s.", SanitizeSpeechText(alertTitle), cleanCity))
+	}
+	if stateFull != "" && alertTitle == "" {
+		parts = append(parts, fmt.Sprintf("Rolling past %s with %s and %s.", cleanCity, desc, tempStr))
+	} else {
+		parts = append(parts, fmt.Sprintf("Current conditions are %s at %s.", desc, tempStr))
+	}
+	if icy {
+		parts = append(parts, "Watch your stopping distance, icy road grip is active.")
+	}
+	if persona == "dispatcher" || persona == "storm" {
+		parts = append(parts, "Over.")
+	}
+	return SanitizeSpeechText(strings.Join(parts, " "))
 }
 
 // parsePCM16WAV extracts mono float64 samples (-1..+1) and sample rate from a standard RIFF PCM16 WAV buffer.

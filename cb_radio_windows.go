@@ -77,11 +77,11 @@ func escapePSQuote(s string) string {
 func piperLengthScaleForPersona(persona string) string {
 	switch persona {
 	case "trucker":
-		return "1.12" // Laid-back veteran trucker drawl
+		return "1.04" // Subtle relaxed cadence without VITS vowel-drawl instability
 	case "storm":
-		return "0.90" // Urgent brisk weather-radio cadence
+		return "0.93" // Brisk weather-radio pacing
 	case "dispatcher":
-		return "0.96" // Crisp radio dispatch pacing
+		return "0.97" // Crisp radio dispatch pacing
 	default:
 		return "1.00"
 	}
@@ -101,9 +101,9 @@ func synthesizeWithPiper(piperExe, onnxPath, jsonPath, text, persona string) ([]
 		"--model", onnxPath,
 		"--config", jsonPath,
 		"--length_scale", piperLengthScaleForPersona(persona),
-		"--noise_scale", "0.667",
-		"--noise_w", "0.80",
-		"--sentence_silence", "0.25",
+		"--noise_scale", "0.50",
+		"--noise_w", "0.333",
+		"--sentence_silence", "0.22",
 		"--output_file", wavPath,
 	)
 	cmd.Dir = filepath.Dir(piperExe)
@@ -168,7 +168,7 @@ func synthesizeWithSAPI5(text string, cfg CBVoiceSettings, wantGender string) ([
 // SynthesizeCBWav renders a realistic human neural voice (Piper ONNX — auto-downloaded once per voice)
 // with graceful Windows SAPI5 fallback, then applies our real 340-2550 Hz CB walkie-talkie DSP.
 func SynthesizeCBWav(hub *CBAudioHub, text string, cfg CBVoiceSettings) ([]byte, string, error) {
-	text = strings.TrimSpace(text)
+	text = SanitizeSpeechText(text)
 	if text == "" {
 		return nil, "", fmt.Errorf("empty text")
 	}

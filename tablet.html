@@ -1123,26 +1123,56 @@ async function loadNeuralVoices(force) {
   } catch (e) {}
 }
 
-async function playStreamedCBClip(seq, voiceLabel) {
+let cbAudioQueue = [];
+let cbPlaying = false;
+
+function enqueueCBClip(seq, voiceLabel) {
+  if (cbAudioQueue.some(item => item.seq === seq)) return;
+  if (cbAudioQueue.length >= 2) cbAudioQueue.shift(); // Keep only latest queued clip
+  cbAudioQueue.push({ seq, voiceLabel });
+  if (!cbPlaying) drainCBQueue();
+}
+
+async function drainCBQueue() {
+  if (cbPlaying || cbAudioQueue.length === 0) return;
   const el = document.getElementById('cbPlayer');
   if (!el) return;
+  cbPlaying = true;
+  const next = cbAudioQueue.shift();
   try {
-    const res = await fetch(`/api/cb/audio?seq=${seq}&t=${Date.now()}`, { headers: authHeaders() });
-    if (!res.ok) return;
+    const res = await fetch(`/api/cb/audio?seq=${next.seq}&t=${Date.now()}`, { headers: authHeaders() });
+    if (!res.ok) {
+      cbPlaying = false;
+      drainCBQueue();
+      return;
+    }
     const blob = await res.blob();
     if (cbCurrentBlobURL) {
       try { URL.revokeObjectURL(cbCurrentBlobURL); } catch (e) {}
     }
     cbCurrentBlobURL = URL.createObjectURL(blob);
+    el.onended = () => {
+      cbPlaying = false;
+      drainCBQueue();
+    };
+    el.onerror = () => {
+      cbPlaying = false;
+      drainCBQueue();
+    };
     el.src = cbCurrentBlobURL;
     el.volume = 1.0;
     await el.play();
-    if (voiceLabel) {
-      showToast(`📻 ${voiceLabel}`, 'ok');
+    if (next.voiceLabel) {
+      showToast(`📻 ${next.voiceLabel}`, 'ok');
     }
   } catch (e) {
+    cbPlaying = false;
     showToast('Tap anywhere on screen to allow phone audio playback', 'warn');
   }
+}
+
+function playStreamedCBClip(seq, voiceLabel) {
+  enqueueCBClip(seq, voiceLabel);
 }
 
 function updateCBControlsUI() {

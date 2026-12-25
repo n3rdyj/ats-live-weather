@@ -148,7 +148,7 @@ const (
 	trayCmdOpenUpdate  = 1011
 	trayCmdCheckUpdate = 1012
 
-	overlayWidth       = 360
+	overlayWidth       = 376
 	compactHeight      = 84
 	menuHeight         = 436
 	menuUpdateExtra    = 58
@@ -247,6 +247,7 @@ type desktopOverlay struct {
 	fontTitle     uintptr
 	fontBody      uintptr
 	fontSmall     uintptr
+	fontTiny      uintptr
 	userHidden    bool
 	showingNow    bool
 	menuOpen      bool
@@ -279,10 +280,11 @@ func (o *desktopOverlay) initFonts() {
 	o.fontTitle = createFont(15, 700)
 	o.fontBody = createFont(13, 600)
 	o.fontSmall = createFont(12, 400)
+	o.fontTiny = createFont(11, 500)
 }
 
 func (o *desktopOverlay) destroyFonts() {
-	for _, f := range []uintptr{o.fontTitle, o.fontBody, o.fontSmall} {
+	for _, f := range []uintptr{o.fontTitle, o.fontBody, o.fontSmall, o.fontTiny} {
 		if f != 0 {
 			procDeleteObject.Call(f)
 		}
@@ -321,11 +323,50 @@ func (o *desktopOverlay) shouldShowHUD() bool {
 	return true
 }
 
-func (o *desktopOverlay) hudLayoutSnapshot() (corner string, slim bool, opacity int, hasAlert bool) {
+func formatHUDLoadLine(onJob bool, cargoName string, cargoLbs int, cityDst string, distMiles float64, etaSec float64) string {
+	if !onJob {
+		return ""
+	}
+	cargo := strings.TrimSpace(cargoName)
+	dst := strings.TrimSpace(cityDst)
+	if cargo == "" && dst == "" && distMiles <= 0 {
+		return ""
+	}
+	var left string
+	if cargo != "" && cargoLbs > 0 {
+		left = fmt.Sprintf("Load: %s (%dk lbs)", cargo, (cargoLbs+500)/1000)
+	} else if cargo != "" {
+		left = "Load: " + cargo
+	} else {
+		left = "Delivery"
+	}
+	if dst != "" {
+		left += " -> " + dst
+	}
+	if distMiles > 0.5 {
+		distStr := fmt.Sprintf("%.0f mi left", distMiles)
+		if etaSec >= 60 {
+			totMin := int(etaSec/60.0 + 0.5)
+			h := totMin / 60
+			m := totMin % 60
+			if h > 0 {
+				distStr += fmt.Sprintf(" (%dh %dm)", h, m)
+			} else {
+				distStr += fmt.Sprintf(" (%dm)", m)
+			}
+		}
+		return left + "  •  " + distStr
+	}
+	return left
+}
+
+func (o *desktopOverlay) hudLayoutSnapshot() (corner string, slim bool, opacity int, hasLoad bool, hasAlert bool) {
 	o.app.mu.Lock()
 	corner = o.app.settings.HUDCorner
 	slim = o.app.settings.HUDSlimMode
 	opacity = o.app.settings.HUDOpacity
+	t := o.app.telemetry
+	hasLoad = formatHUDLoadLine(t.OnJob, t.CargoName, t.CargoWeightLbs, t.CityDst, t.RouteDistMiles, t.RouteTimeSec) != ""
 	if o.app.weather != nil && len(o.app.weather.Alerts) > 0 {
 		hasAlert = true
 	}
@@ -336,20 +377,28 @@ func (o *desktopOverlay) hudLayoutSnapshot() (corner string, slim bool, opacity 
 	if opacity < 60 || opacity > 100 {
 		opacity = 88
 	}
-	return corner, slim, opacity, hasAlert
+	return corner, slim, opacity, hasLoad, hasAlert
 }
 
-func (o *desktopOverlay) currentCompactDims(slim bool, hasAlert bool) (int32, int32) {
+func (o *desktopOverlay) currentCompactDims(slim bool, hasLoad bool, hasAlert bool) (int32, int32) {
 	if slim {
-		if hasAlert {
-			return 476, 56
+		h := int32(36)
+		if hasLoad {
+			h += 17
 		}
-		return 476, 36
+		if hasAlert {
+			h += 18
+		}
+		return 486, h
+	}
+	h := int32(compactHeight)
+	if hasLoad {
+		h += 17
 	}
 	if hasAlert {
-		return int32(overlayWidth), int32(compactHeight) + 18
+		h += 17
 	}
-	return int32(overlayWidth), int32(compactHeight)
+	return int32(overlayWidth), h
 }
 
 func (o *desktopOverlay) currentMenuHeight() int32 {
@@ -385,8 +434,8 @@ func (o *desktopOverlay) updateWindowGeometry() {
 		return
 	}
 
-	corner, slim, opacity, hasAlert := o.hudLayoutSnapshot()
-	o.lastGeomKey = fmt.Sprintf("%v|%s|%v|%d|%v", o.menuOpen, corner, slim, opacity, hasAlert)
+	corner, slim, opacity, hasLoad, hasAlert := o.hudLayoutSnapshot()
+	o.lastGeomKey = fmt.Sprintf("%v|%s|%v|%d|%v|%v", o.menuOpen, corner, slim, opacity, hasLoad, hasAlert)
 
 	alphaPct := opacity
 	if o.menuOpen {
@@ -397,7 +446,7 @@ func (o *desktopOverlay) updateWindowGeometry() {
 
 	screenW, _, _ := procGetSystemMetrics.Call(smCxScreen)
 	screenH, _, _ := procGetSystemMetrics.Call(smCyScreen)
-	w, h := o.currentCompactDims(slim, hasAlert)
+	w, h := o.currentCompactDims(slim, hasLoad, hasAlert)
 	if o.menuOpen {
 		w = int32(overlayWidth)
 		h = o.currentMenuHeight()
@@ -682,6 +731,7 @@ func (o *desktopOverlay) paint() {
 	conn := o.app.telemetry.Connected
 	paused := o.app.telemetry.Paused
 	onJob := o.app.telemetry.OnJob
+	tSnap := o.app.telemetry
 	demo := o.app.settings.DemoMode
 	liveKeys := o.app.settings.LiveKeys
 	icyActive := o.app.settings.IcyHandlingActive
@@ -692,13 +742,16 @@ func (o *desktopOverlay) paint() {
 	lat, lon := o.app.lat, o.app.lon
 	o.app.mu.Unlock()
 
+	loadLine := formatHUDLoadLine(onJob, tSnap.CargoName, tSnap.CargoWeightLbs, tSnap.CityDst, tSnap.RouteDistMiles, tSnap.RouteTimeSec)
+	hasLoad := loadLine != ""
+
 	topAlert := ""
 	if wRep != nil && len(wRep.Alerts) > 0 {
 		topAlert = wRep.Alerts[0].Event
 	}
 	hasAlert := topAlert != ""
 
-	w, h := o.currentCompactDims(slimMode, hasAlert)
+	w, h := o.currentCompactDims(slimMode, hasLoad, hasAlert)
 	if o.menuOpen {
 		w = int32(overlayWidth)
 		h = o.currentMenuHeight()
@@ -795,11 +848,16 @@ func (o *desktopOverlay) paint() {
 	}
 
 	if !o.menuOpen && slimMode {
-		// Ultra-slim 1-line Cab Visor HUD (takes less than half the windshield height!)
+		// Ultra-slim Cab Visor HUD (+ optional smaller Load & Distance line directly underneath!)
 		fillRoundedBox(memDC, winRect{13, 13, 23, 23}, dotCol, dotCol, 10)
 		drawText(memDC, o.fontBody, colText, slimLine, winRect{30, 8, w - 12, 28}, dtLeft|dtSingleLine|dtVCenter|dtEndEllipsis)
+		nextY := int32(31)
+		if hasLoad {
+			drawText(memDC, o.fontTiny, rgb(186, 230, 253), loadLine, winRect{14, nextY, w - 12, nextY + 16}, dtLeft|dtSingleLine|dtEndEllipsis)
+			nextY += 17
+		}
 		if hasAlert {
-			drawText(memDC, o.fontSmall, colAmber, "ALERT: "+topAlert, winRect{14, 34, w - 12, 52}, dtLeft|dtSingleLine|dtEndEllipsis)
+			drawText(memDC, o.fontTiny, colAmber, "ALERT: "+topAlert, winRect{14, nextY, w - 12, nextY + 16}, dtLeft|dtSingleLine|dtEndEllipsis)
 		}
 	} else if !o.menuOpen {
 		// Status indicator dot + Header
@@ -809,13 +867,19 @@ func (o *desktopOverlay) paint() {
 
 		drawText(memDC, o.fontBody, colAccent, weatherLine, winRect{14, 33, w - 14, 53}, dtLeft|dtSingleLine|dtEndEllipsis)
 		drawText(memDC, o.fontSmall, colMuted, subLine, winRect{14, 52, w - 14, 68}, dtLeft|dtSingleLine|dtEndEllipsis)
+		nextY := int32(68)
+		if hasLoad {
+			drawText(memDC, o.fontTiny, rgb(186, 230, 253), loadLine, winRect{14, nextY, w - 14, nextY + 15}, dtLeft|dtSingleLine|dtEndEllipsis)
+			nextY += 17
+		}
 		if hasAlert {
-			drawText(memDC, o.fontSmall, colAmber, "ALERT: "+topAlert, winRect{14, 68, w - 14, 84}, dtLeft|dtSingleLine|dtEndEllipsis)
-			drawText(memDC, o.fontSmall, rgb(100, 116, 139), "Ctrl+Shift+M: Menu   •   Ctrl+Shift+H: Hide HUD", winRect{14, 85, w - 14, 101}, dtLeft|dtSingleLine)
-		} else if upd.Available {
-			drawText(memDC, o.fontSmall, colAmber, fmt.Sprintf("Update %s available! Press Ctrl+Shift+M to download", upd.LatestVersion), winRect{14, 66, w - 14, 82}, dtLeft|dtSingleLine)
+			drawText(memDC, o.fontTiny, colAmber, "ALERT: "+topAlert, winRect{14, nextY, w - 14, nextY + 15}, dtLeft|dtSingleLine|dtEndEllipsis)
+			nextY += 17
+		}
+		if upd.Available && !hasAlert {
+			drawText(memDC, o.fontSmall, colAmber, fmt.Sprintf("Update %s available! Press Ctrl+Shift+M to download", upd.LatestVersion), winRect{14, nextY - 2, w - 14, nextY + 14}, dtLeft|dtSingleLine)
 		} else {
-			drawText(memDC, o.fontSmall, rgb(100, 116, 139), "Ctrl+Shift+M: In-Game Menu   •   Ctrl+Shift+H: Hide HUD", winRect{14, 66, w - 14, 82}, dtLeft|dtSingleLine)
+			drawText(memDC, o.fontSmall, rgb(100, 116, 139), "Ctrl+Shift+M: In-Game Menu   •   Ctrl+Shift+H: Hide HUD", winRect{14, nextY - 2, w - 14, nextY + 14}, dtLeft|dtSingleLine)
 		}
 	} else {
 		// Status indicator dot + Header
@@ -1079,13 +1143,15 @@ func (o *desktopOverlay) renderKey() string {
 			o.app.weather.LocationName, o.app.weather.Category, o.app.weather.TemperatureF,
 			o.app.weather.Description, o.app.weather.LocalTimeStr, alertTag)
 	}
-	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%d|%s|%s|%s|%s|%s|%.2f|%.2f",
-		o.menuOpen, o.app.telemetry.Connected, o.app.telemetry.Paused, o.app.telemetry.OnJob,
+	t := o.app.telemetry
+	loadKey := formatHUDLoadLine(t.OnJob, t.CargoName, t.CargoWeightLbs, t.CityDst, t.RouteDistMiles, t.RouteTimeSec)
+	return fmt.Sprintf("%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%d|%s|%s|%s|%s|%s|%s|%.2f|%.2f",
+		o.menuOpen, t.Connected, t.Paused, t.OnJob,
 		o.app.settings.DemoMode, o.app.settings.LiveKeys, o.app.settings.WheelSafeStoppedOnly,
 		o.app.settings.IcyHandlingActive, o.app.settings.HUDSlimMode,
 		o.app.updateInfo.Available, o.app.settings.HUDOpacity, o.app.settings.HUDCorner,
 		o.app.updateInfo.LatestVersion,
-		o.app.settings.TimeSyncMode, o.app.pendingAutoReason, wKey, o.app.lat, o.app.lon)
+		o.app.settings.TimeSyncMode, o.app.pendingAutoReason, loadKey, wKey, o.app.lat, o.app.lon)
 }
 
 func overlayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
@@ -1103,8 +1169,8 @@ func overlayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmTimer:
 		wantShow := o.shouldShowHUD()
-		corner, slim, opacity, hasAlert := o.hudLayoutSnapshot()
-		geomKey := fmt.Sprintf("%v|%s|%v|%d|%v", o.menuOpen, corner, slim, opacity, hasAlert)
+		corner, slim, opacity, hasLoad, hasAlert := o.hudLayoutSnapshot()
+		geomKey := fmt.Sprintf("%v|%s|%v|%d|%v|%v", o.menuOpen, corner, slim, opacity, hasLoad, hasAlert)
 		if wantShow != o.showingNow || (wantShow && geomKey != o.lastGeomKey) {
 			o.updateWindowGeometry()
 		}

@@ -120,9 +120,10 @@ type AppState struct {
 	cbLastCategory       string
 	cbLastIcy            bool
 	cbLastDestKey        string
-	cbLastState          string
-	cbLastAlertEvent     string
-	cbAnnouncedMiles     map[int]bool
+	cbLastState           string
+	cbLastAlertEvent      string
+	cbLastAutoBroadcastAt time.Time
+	cbAnnouncedMiles      map[int]bool
 }
 
 func newAppState(demoMode, offlineMode bool) *AppState {
@@ -994,13 +995,16 @@ func (s *AppState) checkPCCBTriggersLocked(frame TelemetryFrame) {
 		return
 	}
 	cat := s.weather.Category
-	icy := s.settings.IcyHandlingActive
+	tempF := s.weather.TemperatureF
+	// Predict icy conditions immediately from live weather so we fold the icy warning
+	// into the SAME single radio callout instead of firing a second clip 6-12s later
+	// when the console grace period finishes toggling IcyHandlingActive!
+	icy := s.settings.IcyHandlingActive || (s.settings.SlipperySnowHandling && IsIcyWeather(cat, tempF))
 	city := s.weather.LocationName
 	desc := s.weather.Description
 	if desc == "" {
 		desc = s.weather.ProfileLabel
 	}
-	tempF := s.weather.TemperatureF
 	dest := strings.TrimSpace(frame.CityDst)
 	miles := frame.RouteDistMiles
 	stateCode := strings.ToUpper(strings.TrimSpace(s.weather.StateCode))
@@ -1044,50 +1048,42 @@ func (s *AppState) checkPCCBTriggersLocked(frame TelemetryFrame) {
 		return
 	}
 
-	// 1. Official NOAA Warning / High-Profile Crosswind Advisory break-in
+	// Collect all triggered CB events in this tick so fast-traveling or crossing a state line
+	// emits ONE clean merged radio transmission instead of 2-3 overlapping clips!
+	var newAlert string
 	if topAlert != "" && topAlert != s.cbLastAlertEvent {
 		s.cbLastAlertEvent = topAlert
 		if cfg.AlertWarnings {
-			msg := FormatCBMessage("alert", cfg.Persona, city, desc, topAlert, tempF, icy, 0)
-			s.addLog("CB Radio (Alert): " + msg)
-			go func(text string, c CBVoiceSettings) { _, _ = s.cbHub.Broadcast(text, c, "") }(msg, cfg)
+			newAlert = topAlert
 		}
 	} else if topAlert == "" {
 		s.cbLastAlertEvent = ""
 	}
 
-	// 2. US State-Line Crossing Welcome
+	var newState string
 	if stateCode != "" && s.cbLastState != "" && stateCode != s.cbLastState {
 		s.cbLastState = stateCode
 		if cfg.AlertStates {
-			msg := FormatCBMessage("state_line", cfg.Persona, city, desc, stateCode, tempF, icy, 0)
-			s.addLog("CB Radio (State Line): " + msg)
-			go func(text string, c CBVoiceSettings) { _, _ = s.cbHub.Broadcast(text, c, "") }(msg, cfg)
+			newState = stateCode
 		}
 	} else if stateCode != "" && s.cbLastState == "" {
 		s.cbLastState = stateCode
 	}
 
-	// 3. Weather transition & icy road alerts
+	weatherChanged := false
+	iceTriggered := false
 	if cat != "" && cat != s.cbLastCategory {
 		s.cbLastCategory = cat
-		if cfg.AlertWeather {
-			msg := FormatCBMessage("weather", cfg.Persona, city, desc, dest, tempF, icy, 0)
-			s.addLog("CB Radio: " + msg)
-			go func(text string, c CBVoiceSettings) { _, _ = s.cbHub.Broadcast(text, c, "") }(msg, cfg)
-		}
+		weatherChanged = cfg.AlertWeather
 		s.cbLastIcy = icy
 	} else if icy && !s.cbLastIcy {
 		s.cbLastIcy = true
-		if cfg.AlertIce {
-			msg := FormatCBMessage("ice", cfg.Persona, city, desc, dest, tempF, true, 0)
-			s.addLog("CB Radio: " + msg)
-			go func(text string, c CBVoiceSettings) { _, _ = s.cbHub.Broadcast(text, c, "") }(msg, cfg)
-		}
+		iceTriggered = cfg.AlertIce
 	} else if !icy {
 		s.cbLastIcy = false
 	}
 
+	milestoneHit := 0
 	if frame.OnJob && dest != "" {
 		if dest != s.cbLastDestKey {
 			s.cbLastDestKey = dest
@@ -1101,9 +1097,7 @@ func (s *AppState) checkPCCBTriggersLocked(frame TelemetryFrame) {
 			for _, m := range []int{100, 50, 25, 10} {
 				if miles <= float64(m) && !s.cbAnnouncedMiles[m] {
 					s.cbAnnouncedMiles[m] = true
-					msg := FormatCBMessage("milestone", cfg.Persona, city, desc, dest, tempF, icy, m)
-					s.addLog("CB Radio: " + msg)
-					go func(text string, c CBVoiceSettings) { _, _ = s.cbHub.Broadcast(text, c, "") }(msg, cfg)
+					milestoneHit = m
 					break
 				}
 			}
@@ -1111,6 +1105,55 @@ func (s *AppState) checkPCCBTriggersLocked(frame TelemetryFrame) {
 	} else {
 		s.cbLastDestKey = ""
 		s.cbAnnouncedMiles = map[int]bool{}
+	}
+
+	// Choose ONE clean radio message for this tick (merging multi-triggers like fast-travel!)
+	triggerCount := 0
+	if newAlert != "" {
+		triggerCount++
+	}
+	if newState != "" {
+		triggerCount++
+	}
+	if weatherChanged {
+		triggerCount++
+	}
+	if iceTriggered {
+		triggerCount++
+	}
+
+	var msg string
+	var logTag string
+	switch {
+	case triggerCount >= 2:
+		msg = FormatCombinedCBMessage(cfg.Persona, city, desc, newState, newAlert, tempF, icy)
+		logTag = "CB Radio (Update): "
+	case newAlert != "":
+		msg = FormatCBMessage("alert", cfg.Persona, city, desc, newAlert, tempF, icy, 0)
+		logTag = "CB Radio (Alert): "
+	case newState != "":
+		msg = FormatCBMessage("state_line", cfg.Persona, city, desc, newState, tempF, icy, 0)
+		logTag = "CB Radio (State Line): "
+	case weatherChanged:
+		msg = FormatCBMessage("weather", cfg.Persona, city, desc, dest, tempF, icy, 0)
+		logTag = "CB Radio: "
+	case iceTriggered:
+		msg = FormatCBMessage("ice", cfg.Persona, city, desc, dest, tempF, true, 0)
+		logTag = "CB Radio (Ice): "
+	case milestoneHit > 0:
+		msg = FormatCBMessage("milestone", cfg.Persona, city, desc, dest, tempF, icy, milestoneHit)
+		logTag = "CB Radio: "
+	}
+
+	if msg != "" {
+		// Prevent back-to-back double chatter if two different triggers arrive a few seconds apart
+		if !s.cbLastAutoBroadcastAt.IsZero() && time.Since(s.cbLastAutoBroadcastAt) < 20*time.Second {
+			return
+		}
+		s.cbLastAutoBroadcastAt = time.Now()
+		s.cbLastIcy = icy
+		s.addLog(logTag + msg)
+		go func(text string, c CBVoiceSettings) { _, _ = s.cbHub.Broadcast(text, c, "") }(msg, cfg)
 	}
 }
 
